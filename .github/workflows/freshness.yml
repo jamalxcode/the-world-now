@@ -1,5 +1,7 @@
 # Hourly check that the live site's headlines are still updating. Every update run can "succeed" while the
-# timer has stopped firing; this catches that. A failure sends GitHub's failed-workflow email.
+# timer has stopped firing, or while GitHub Pages keeps serving an old deploy (15 Dec 2026: every deploy
+# reported success for 25 h but the site stayed on old files; an empty commit to main unstuck it).
+# A failure sends GitHub's failed-workflow email and a push alert to the ntfy.sh topic below.
 # cron-job.org starts it every hour (workflow_dispatch); GitHub's own schedule below is only a backup.
 name: Freshness check
 
@@ -7,6 +9,11 @@ on:
   schedule:
     - cron: "43 * * * *"
   workflow_dispatch:
+    inputs:
+      test_alert:
+        description: "Send a test alert even if the headlines are fresh"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,11 +24,36 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: feed.json must be under 30 minutes old
+        id: age
         run: |
           generated=$(curl -fsS "https://news.sala.company/feed.json?t=$(date +%s)" | jq -r .generated_at)
           age=$(( ($(date -u +%s) - $(date -u -d "$generated" +%s)) / 60 ))
           echo "feed.json generated at $generated ($age min ago)"
+          echo "age=$age" >> "$GITHUB_OUTPUT"
           if [ "$age" -gt 30 ]; then
             echo "::error::Headlines are $age minutes old. Check the cron-job.org job and the 'Update news & deploy' runs."
             exit 1
           fi
+
+      # Ops alerts go to their own topic, not the readers' breaking-news topic. Subscribe to it in the ntfy app
+      # or at https://ntfy.sh/news-sala-company-status. Repeats every hour while the check keeps failing.
+      - name: Push alert to ntfy.sh
+        if: failure() || inputs.test_alert
+        env:
+          AGE: ${{ steps.age.outputs.age }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TEST: ${{ inputs.test_alert }}
+        run: |
+          if [ "$TEST" = "true" ]; then
+            title="Test: news.sala.company freshness alert"
+            msg="This is a test. Real alerts arrive when headlines are over 30 minutes old."
+          elif [ -n "$AGE" ]; then
+            title="news.sala.company is stale"
+            msg="Headlines are $AGE minutes old. If the update runs are green, push an empty commit to main to unstick GitHub Pages."
+          else
+            title="news.sala.company check failed"
+            msg="Could not read feed.json from the live site."
+          fi
+          jq -nc --arg t "$title" --arg m "$msg" --arg c "$RUN_URL" \
+            '{topic: "news-sala-company-status", title: $t, message: $m, click: $c, tags: ["warning"], priority: 4}' |
+            curl -sS --fail --max-time 20 -H "Content-Type: application/json" -d @- https://ntfy.sh/
