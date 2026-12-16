@@ -895,6 +895,9 @@ const SEARCH_SITES = [
     tip: (ctx) => (ctx.hot ? "uploaded in the last hour (busy story)" : "uploaded this week") },
   { name: "Google News", words: 4, quote: true, url: (q, ctx) => "https://www.google.com/search?q=" + encodeURIComponent(q) + "&tbm=nws&tbs=" + (ctx.ageH < 20 ? "qdr:d," : "qdr:w,") + "sbd:1",
     tip: (ctx) => (ctx.ageH < 20 ? "past 24 hours" : "past week") + ", newest first" },
+  // Bing News as a fallback: Google sends whole networks (shared mobile / CGNAT IPs) to its "unusual traffic" page.
+  { name: "Bing News", words: 4, quote: true, url: (q, ctx) => "https://www.bing.com/news/search?q=" + encodeURIComponent(q) + "&qft=" + encodeURIComponent('sortbydate="1" interval="' + (ctx.ageH < 20 ? 7 : 8) + '"') + "&form=YFNR",
+    tip: (ctx) => (ctx.ageH < 20 ? "past 24 hours" : "past week") + ", newest first" },
   { name: "Yandex Video", words: 4, url: (q) => "https://yandex.com/video/search?text=" + encodeURIComponent(q) + "&how=tm", tip: () => "newest first" },
   { name: "Bilibili", words: 2, url: (q) => "https://www.bilibili.tv/en/search-result?q=" + encodeURIComponent(q), tip: () => "by relevance (no date sort)" },
 ];
