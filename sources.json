@@ -107,6 +107,7 @@
     { "name": "IRNA", "category": "mideast", "url": "https://en.irna.ir/rss" },
     { "name": "Mehr News", "category": "mideast", "url": "https://en.mehrnews.com/rss" },
     { "name": "Haaretz", "category": "mideast", "country": "IL", "url": "https://www.haaretz.com/srv/haaretz-latest-headlines" },
+    { "name": "Google News · Jerusalem Post", "category": "mideast", "aggregator": true, "every_minutes": 15, "url": "https://news.google.com/rss/search?q=site:jpost.com+when:1d&hl=en-US&gl=US&ceid=US:en" },
     { "name": "Crisis Group", "category": "mideast", "url": "https://www.crisisgroup.org/rss.xml" },
 
     { "name": "BBC Business", "category": "biz", "url": "https://feeds.bbci.co.uk/news/business/rss.xml" },
