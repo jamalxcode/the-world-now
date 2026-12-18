@@ -26,7 +26,8 @@ type xmlItem struct {
 	Description string    `xml:"description"`
 	Summary     string    `xml:"summary"`
 	Source      string    `xml:"source"`
-	Encoded     string    `xml:"encoded"` // content:encoded (full HTML), only read for its first <img>
+	Encoded     string    `xml:"encoded"`  // content:encoded (full HTML), only read for its first <img>
+	Categories  []string  `xml:"category"` // RSS <category> text (Atom's term attribute isn't read)
 	// Media hints: RSS <enclosure>, Media RSS <media:content> (bare or inside <media:group>).
 	// Atom <content> and content:encoded also land in Media, harmlessly: their type is html/text.
 	Enclosures []xmlMedia `xml:"enclosure"`
@@ -171,6 +172,7 @@ func parseFeed(body []byte) ([]entry, error) {
 			outlet:  cleanText(it.Source),
 			media:   mediaHint(it),
 			image:   imageHint(it),
+			cats:    it.Categories,
 			t:       parseDate(firstNonEmpty(it.PubDate, it.Published, it.Date, it.Updated)),
 		}
 		if e.title == "" && e.summary != "" { // title-less feeds (e.g. microblogs)

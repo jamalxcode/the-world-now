@@ -44,6 +44,9 @@ type Source struct {
 	// EveryMinutes > 0 fetches the source at most that often; between fetches its items come from
 	// carry-forward. Used to stay gentle with Google News.
 	EveryMinutes int `json:"every_minutes,omitempty"`
+	// Strict: a news site that also runs paid posts (BNO News): its how-to and advice headlines are dropped
+	// ("What Oilfield Workers Need to Know About…", "A Plain Guide to…"), here and when carried forward.
+	Strict bool `json:"strict,omitempty"`
 }
 
 type Config struct {
@@ -68,6 +71,23 @@ var (
 	blockedOutlets = map[string]bool{}
 	minTitleWords  int
 )
+
+// Paid posts that sites label in their own feed categories.
+var sponsoredCatRE = regexp.MustCompile(`(?i)\b(sponsored|sponsor content|partner(ed)? content|paid (post|content|partnership)|advertorial|promoted|brand(ed)? content|brandvoice|press releases?)\b`)
+
+// Advice and how-to headlines: never news from a strict source.
+var adviceRE = regexp.MustCompile(`(?i)(^(how to|how do (i|you)|why you should|ways to)\b|^what (you|\w+( \w+)?) (need|should|must) to know|\bthings (you need )?to know\b|\b(a|the|your) (complete |quick |plain |practical |simple |beginner'?s? |ultimate )?guide to\b|\bplain guide\b|\bwithout the nagging\b|\bwhat actually\b|\btips (for|to|on)\b|\b(top|best) \d+\b|\bstep[- ]by[- ]step\b|\bexplained simply\b)`)
+
+var strictSources = map[string]bool{}
+
+func paidPost(source, title string, cats []string) bool {
+	for _, c := range cats {
+		if sponsoredCatRE.MatchString(c) {
+			return true
+		}
+	}
+	return strictSources[source] && adviceRE.MatchString(title)
+}
 
 func junk(source, title string) bool {
 	return blockedOutlets[strings.ToLower(strings.TrimSpace(source))] || (minTitleWords > 0 && len(strings.Fields(title)) < minTitleWords)
@@ -98,8 +118,9 @@ type Item struct {
 // entry is a parsed item before filtering, whatever the source type.
 type entry struct {
 	id, title, url, summary, outlet string
-	media                           string // hint from the source's markup: "video", "audio" or ""
-	image                           string // picture from the feed (https), or ""
+	media                           string   // hint from the source's markup: "video", "audio" or ""
+	cats                            []string // the feed's own <category> tags
+	image                           string   // picture from the feed (https), or ""
 	t                               time.Time
 }
 
@@ -173,6 +194,11 @@ func main() {
 		blockedOutlets[strings.ToLower(o)] = true
 	}
 	minTitleWords = cfg.MinTitleWords
+	for _, src := range cfg.Sources {
+		if src.Strict {
+			strictSources[src.Name] = true
+		}
+	}
 
 	now := time.Now().UTC()
 	cutoff := now.Add(-time.Duration(cfg.MaxAgeHours) * time.Hour)
@@ -376,7 +402,7 @@ func carryForward(prev *Output, cutoff time.Time, exclude []*regexp.Regexp, seen
 		if err != nil || t.Before(cutoff) {
 			continue
 		}
-		skip := junk(it.Source, it.Title) // a newly blocked outlet or pattern also clears what was carried
+		skip := junk(it.Source, it.Title) || paidPost(it.Source, it.Title, nil) // a newly blocked outlet or pattern also clears what was carried
 		for _, re := range exclude {
 			if re.MatchString(it.Title) {
 				skip = true
@@ -499,7 +525,7 @@ func fetchSource(client *http.Client, src Source, cutoff, now time.Time, limit i
 		if src.Aggregator && strings.EqualFold(strings.TrimSpace(e.title), name) {
 			continue // Google News sometimes lists an outlet's home page: the "headline" is just its name
 		}
-		if junk(name, e.title) {
+		if junk(name, e.title) || paidPost(name, e.title, e.cats) {
 			continue
 		}
 		geo := detectGeo(e.title)

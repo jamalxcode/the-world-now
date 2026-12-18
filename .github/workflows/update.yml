@@ -14,6 +14,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  issues: write # the "Feeds down" issue
 
 # A newer run replaces an older one that is still going. On 6 Oct 2026 one deploy sat "waiting" on GitHub
 # for 7.5 hours and, with cancel-in-progress off, blocked every update behind it. A normal run takes
@@ -66,6 +67,27 @@ jobs:
           cat _site/version.json
           # Headline text: it travels as an output into an env var; never put it straight into a run script with an expression.
           echo "notify=$(jq -c .notify _site/breaking.json)" >> "$GITHUB_OUTPUT"
+
+      # Feeds that have failed for 3+ days: one open issue lists them, updated when the list changes and
+      # closed when they're all back. Checked about once an hour (runs in the first 5 minutes of the hour).
+      - name: Report feeds that are down
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ "$(date -u +%M)" -lt 5 ] || exit 0
+          cut=$(date -u -d '3 days ago' +%FT%TZ)
+          down=$(jq -r --arg cut "$cut" '[.sources[] | select((.ok | not) and .failing_since != null and .failing_since < $cut) | "- **\(.name)** (\(.category)): \(.error // "error"), failing since \(.failing_since[:10])"] | join("\n")' _site/feed.json)
+          title="Feeds down for 3+ days"
+          num=$(gh issue list --state open --search "\"$title\" in:title" --json number -q '.[0].number' || echo "")
+          body=$(printf 'These sources in sources.json have failed for more than 3 days. Fix or replace them (for example through a Google News site: search); this issue closes itself when they are all back.\n\n%s\n' "$down")
+          if [ -n "$down" ] && [ -z "$num" ]; then
+            gh issue create --title "$title" --body "$body" || echo "couldn't open the issue"
+          elif [ -n "$down" ] && [ "$(gh issue view "$num" --json body -q .body)" != "$body" ]; then
+            gh issue edit "$num" --body "$body" || echo "couldn't update the issue"
+          elif [ -z "$down" ] && [ -n "$num" ]; then
+            gh issue close "$num" --comment "All feeds are back." || echo "couldn't close the issue"
+          fi
 
       # Browsers may reuse app.js and style.css for 10 minutes, so right after a release a page could mix
       # new HTML with old scripts. Tag both addresses with the commit so each release loads its own files.

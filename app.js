@@ -8,11 +8,17 @@ const CATS = [
 ];
 const STOP = new Set(("about above after again against also among amid amidst around because been before being below between both could does doing down during each from further have having here into itself just more most much near only other over said says same should some such than that their them then there these they this those through under until very were what when where which while with would your will year years week weeks today first last back news live update updates latest video watch report reports breaking urgent according officials official people told january february march april june july august september october november december monday tuesday wednesday thursday friday saturday sunday".split(" ")));
 
-// A story is "breaking" when at least BREAK_MIN_SOURCES different outlets
-// report it and the newest report is under BREAK_FRESH_MIN minutes old.
+// A story is "breaking" when BREAK_MIN_SOURCES different established outlets report it within
+// BREAK_BURST_MIN minutes of each other and that burst began under BREAK_FOR_H hours ago (the same rule as
+// breaking.json) and its first established report is under BREAK_NEW_H hours old, or when an established
+// outlet itself labels it "BREAKING:" (for an hour). Stories are
+// grouped over BREAK_LOOKBACK_H hours, so a story that broke this morning isn't breaking again tonight.
 const BREAK_MIN_SOURCES = 3;
-const BREAK_WINDOW_H = 3;
-const BREAK_FRESH_MIN = 90;
+const BREAK_BURST_MIN = 45;
+const BREAK_FOR_H = 2;
+const BREAK_NEW_H = 3;
+const BREAK_LOOKBACK_H = 12;
+const BREAK_MARKED_MIN = 60;
 const PAGE_START = Date.now();
 
 // What ↺ Reset returns to. Theme, alerts, sound, your location and your 👍/👎 ratings are personal
@@ -120,6 +126,7 @@ const state = {
   lastFull: 0, // when the full files were last fetched
   loadedHours: 0, // 24 (feed-24h.json) or 48 (feed.json)
   sectionsOpen: new Set(), // "Near me" sections showing all their stories
+  unfolded: new Set(), // "source|hour" floods opened with "+N more from …"
   actsOpen: null, // the row whose actions were opened with ⋯ (phones)
   editTerms: null, // the story whose search words are being chosen (✎)
   topHidden: store.get("top-hidden", false), // the Top stories strip folded away
@@ -259,8 +266,26 @@ function mediaIcon(item) {
 
 const normTitle = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
+// Outlet labels in front of a headline ("India news:", "Germany news:", "Iran war live:", "Watch live:",
+// "BREAKING:") go; "live" ones become the LIVE pill, "BREAKING" ones count towards Breaking (item.marked).
+const PREFIX_RE = /^\s*(?!(?:good|bad|fake|big|great|the)\s+news\b)((?:[\p{L}\p{N}.'’&]+\s+){0,3}?(?:news|live(?:\s+(?:updates?|blog|coverage))?|updates?)|watch\s+live|breaking(?:\s+news)?|just\s+in|urgent|flash)\s*[:|–—]\s*/iu;
+function tidyItems(items) {
+  for (const i of items) {
+    if (i._tidy) continue;
+    i._tidy = true;
+    if (i.lang === "ar") continue;
+    const m = i.title.match(PREFIX_RE);
+    if (!m || i.title.length - m[0].length < 15) continue;
+    if (/live/i.test(m[1])) i.live = true;
+    if (/^(breaking|just in|urgent|flash)/i.test(m[1])) i.marked = true;
+    i.title = i.title.slice(m[0].length);
+  }
+  return items;
+}
+
 function combined() {
-  const base = state.data ? state.data.items : [];
+  const base = tidyItems(state.data ? state.data.items : []);
+  if (state.near) tidyItems(state.near.items);
   const ids = new Set(base.map((i) => i.id));
   const urls = new Set(base.map((i) => i.url));
   const titles = new Set(base.map((i) => normTitle(i.title)));
@@ -352,6 +377,37 @@ function clusterItems(items) {
   return out;
 }
 
+// ---------- the lead headline ----------
+// A story's row shows its plainest report: a news agency's or established outlet's, not a late-night joke,
+// a column, an explainer, a video or a question. Only reports from the story's last 90 minutes are
+// considered, so the row keeps its place in time. A 👍 source still wins (preferFavourites, after this).
+const WEAK_LEAD_RE = /(\blate[- ]night\b|\bkimmel\b|\bcolbert\b|\bfallon\b|\bseth meyers\b|\bsnl\b|saturday night live|\bdaily show\b|\bopinion\b|\bcolumn\b|\beditorial\b|\banalysis\b|\bexplainer\b|\bpodcast\b|\bquiz\b|\breview\b|^\s*(watch|video|listen|explained|what we know|in pictures|photos?)\b|\|\s*\p{Lu}[\p{L} .]+$|\?\s*$)/iu;
+const LEAD_TIER = { wire: 3, est: 2.5, other: 0.5, social: 0 };
+const leadScore = (i) => LEAD_TIER[tier(i)] - (WEAK_LEAD_RE.test(i.title) || i.media === "video" ? 2 : 0);
+function bestLead(all) {
+  let best = all[0], bs = leadScore(best);
+  for (const i of all) { const sc = leadScore(i); if (sc > bs) { best = i; bs = sc; } }
+  return best;
+}
+function chooseLeads(view) {
+  for (const s of view) {
+    if (!s.related.length) continue;
+    const newest = Date.parse(s.item.published);
+    let best = s.item, bs = leadScore(s.item);
+    for (const r of s.related) {
+      if (newest - Date.parse(r.published) > 90 * 60e3) continue;
+      const sc = leadScore(r);
+      if (sc > bs) { best = r; bs = sc; }
+    }
+    if (best !== s.item) {
+      s.related = [s.item, ...s.related.filter((r) => r !== best)];
+      s.newest = s.newest || s.item.published;
+      s.item = best;
+    }
+  }
+  return view;
+}
+
 // ---------- source quality ----------
 // Who said it matters: a story isn't "breaking" because ten content mills found through Google News
 // copied it. Each outlet gets a tier, and Breaking / Top stories count established outlets.
@@ -431,17 +487,21 @@ function computeBreaking(items) {
   const now = Date.now();
   configured = new Set([...(state.data ? state.data.sources : []), ...(state.ar ? state.ar.sources : [])].filter((s) => !/^Google News/.test(s.name)).map((s) => s.name));
   knownOutlets = new Set([...KNOWN_ARABIC, ...((state.data && state.data.known) || [])]);
-  const recent = items.filter((i) => now - Date.parse(i.published) < BREAK_WINDOW_H * 3600e3);
+  const recent = items.filter((i) => now - Date.parse(i.published) < BREAK_LOOKBACK_H * 3600e3);
   const found = [];
   for (const c of clusterItems(recent)) {
     const all = [c.item, ...c.related];
-    const sources = [...new Set(all.filter(established).map((i) => i.source))]; // only established outlets count
-    const newest = Math.max(...all.map((i) => Date.parse(i.published)));
-    const oldest = Math.min(...all.map((i) => Date.parse(i.published)));
-    if (sources.length >= BREAK_MIN_SOURCES && now - newest < BREAK_FRESH_MIN * 60e3) {
-      // Prefer a news outlet's headline over a social post as the lead.
-      const lead = all.find((i) => !i.social) || c.item;
-      found.push({ lead, all, sources, oldest });
+    // Each established outlet's first report, oldest first (only established outlets count).
+    const first = new Map();
+    for (const i of all) if (established(i)) { const t = Date.parse(i.published); if (!first.has(i.source) || t < first.get(i.source)) first.set(i.source, t); }
+    const times = [...first.values()].sort((a, b) => a - b);
+    let burst = 0;
+    for (let k = 0; k + BREAK_MIN_SOURCES - 1 < times.length; k++) if (times[k + BREAK_MIN_SOURCES - 1] - times[k] <= BREAK_BURST_MIN * 60e3) { burst = times[k]; break; }
+    const marked = all.some((i) => i.marked && established(i) && now - Date.parse(i.published) < BREAK_MARKED_MIN * 60e3);
+    if ((burst && now - burst < BREAK_FOR_H * 3600e3 && now - times[0] < BREAK_NEW_H * 3600e3) || marked) {
+      const sources = [...first.keys()];
+      const oldest = Math.min(...all.map((i) => Date.parse(i.published)));
+      found.push({ lead: bestLead(all), all, sources, oldest });
     }
   }
   found.sort((a, b) => b.sources.length - a.sources.length || b.oldest - a.oldest);
@@ -565,9 +625,10 @@ function filtered() {
 
 function render() {
   const list = filtered();
-  let view = preferFavourites(state.cluster ? clusterItems(list) : list.map((item) => ({ item, related: [] })));
+  let view = preferFavourites(state.cluster ? chooseLeads(clusterItems(list)) : list.map((item) => ({ item, related: [] })));
   // Top keeps sport and celebrity news only when it's huge; the rest is under ⚽ Sports & culture.
   if (state.cat === "top") view = view.filter((s) => !soft(s.item) || coverage(s.item, s.related).outlets >= HUGE_SOFT);
+  view = capFloods(view);
   let sections = null;
   if (state.cat === "near" && state.country) {
     // Split into rings; within each ring stories stay newest first.
@@ -655,6 +716,30 @@ function render() {
   if (state.panel === "heat") renderPanel();
 }
 
+// One outlet can't fill the list: past FLOOD_CAP single headlines (ones no other outlet has) from the same
+// outlet in the same clock hour, the rest fold into "+12 more from …" after its last shown one. Stories
+// other outlets also report, news agencies, 👍 sources, one source's own list and searches aren't capped.
+const FLOOD_CAP = 4;
+function capFloods(view) {
+  if (!state.cluster || state.source || state.query.trim() || (state.cat === "near" && state.country)) return view; // Near me caps its own
+  const keyOf = (s) => !s.related.length && rating(s.item.source) <= 0 && tier(s.item) !== "wire" ? s.item.source + "|" + Math.floor(Date.parse(s.item.published) / 3600e3) : "";
+  const total = new Map();
+  for (const s of view) { s.fold = null; const k = keyOf(s); if (k) total.set(k, (total.get(k) || 0) + 1); }
+  const shown = new Map(), out = [];
+  for (const s of view) {
+    const key = keyOf(s);
+    // Folding a single headline saves nothing: cap only when 2+ would fold.
+    if (!key || total.get(key) <= FLOOD_CAP + 1 || state.unfolded.has(key)) { out.push(s); continue; }
+    const f = shown.get(key) || { n: 0, last: null, hidden: 0 };
+    shown.set(key, f);
+    if (f.n < FLOOD_CAP) { f.n++; f.last = s; out.push(s); continue; }
+    f.hidden++;
+    f.last.fold = { key, n: f.hidden, source: s.item.source };
+  }
+  return out;
+}
+const foldHTML = (f) => '<button class="fold" data-fold="' + esc(f.key) + '">+' + f.n + " more from " + esc(f.source) + " this hour</button>";
+
 // Rows from..to, with runs of 3+ single headlines from one outlet in a row grouped under one header
 // ("🇬🇧 Reuters · 5 in a row") instead of repeating its name on every row.
 const RUN_MIN = 3;
@@ -666,11 +751,11 @@ function rowsHTML(from, to) {
     if (state.density !== "compact" && state.cluster && !state.source) while (j < to && !state.view[j].related.length && state.view[j].item.source === src) j++;
     if (j - i >= RUN_MIN) {
       h += '<div class="run"><div class="run-head">' + srcHTML(state.view[i].item, "button") + '<span class="run-n">' + (j - i) + " in a row</span></div>";
-      for (let k = i; k < j; k++) h += rowHTML(state.view[k], k);
+      for (let k = i; k < j; k++) h += rowHTML(state.view[k], k) + (state.view[k].fold ? foldHTML(state.view[k].fold) : "");
       h += "</div>";
       i = j;
     } else {
-      h += rowHTML(state.view[i], i);
+      h += rowHTML(state.view[i], i) + (state.view[i].fold ? foldHTML(state.view[i].fold) : "");
       i++;
     }
   }
@@ -713,8 +798,8 @@ function topStories() {
     const breaking = all.some((i) => state.breakingIds.has(i.id));
     const ring = near ? storyRing(s) : 3;
     const score = weighted * Math.exp(-ageH / 4) * (breaking ? 1.5 : 1) * (near ? [1.8, 1.4, 1.15, 1][ring] : 1);
-    // The headline: a 👍 source's (preferFavourites), else an established outlet's, else any news outlet's.
-    const lead = rating(s.item.source) > 0 ? s.item : all.find(established) || all.find((i) => !i.social) || s.item;
+    // The headline: a 👍 source's (preferFavourites), else the plainest established report.
+    const lead = rating(s.item.source) > 0 ? s.item : bestLead(all);
     scored.push({ lead, sources: [...sources], reports: all.length, newest, breaking, ring, score });
   }
   return scored.sort((a, b) => b.score - a.score).slice(0, TOP_COUNT);
@@ -783,8 +868,8 @@ function syndHTML(item) {
   return h;
 }
 
-// The source's name, plus quiet trust markers: WIRE for news agencies, ? for lesser-known outlets found
-// through Google News, TG / BSKY for (unverified) social posts, YT for YouTube, 🔒 if usually paywalled.
+// The source's name, plus quiet trust markers: WIRE for news agencies, a grey italic name for lesser-known
+// outlets found through Google News, TG / BSKY for (unverified) social posts, YT for YouTube, 🔒 if usually paywalled.
 function srcHTML(item, tag) {
   const t = tier(item);
   let badge = "";
@@ -793,11 +878,11 @@ function srcHTML(item, tag) {
   if (plat && state.cat === "osint") badge = ' <span class="plat" title="' + (item.social ? "Social post: unverified" : "Video from the outlet\'s YouTube channel") + '">' + { Telegram: "TG", Bluesky: "BSKY", YouTube: "YT" }[plat] + "</span>";
   else if (plat) badge = "";
   else if (t === "wire") badge = ' <span class="plat wire" title="News agency: the original source many outlets reprint">WIRE</span>';
-  else if (t === "other") badge = ' <span class="plat unk" title="Lesser-known outlet, found through Google News: counts less towards Top stories and Breaking">?</span>';
+
   if (PAYWALLED.has(item.source) && !item.id.startsWith("yt-")) badge += ' <span class="pay" title="Usually needs a subscription">🔒</span>';
   const cc = OUTLET_COUNTRY.get(item.source);
   const flag = cc ? '<span class="flag" title="Based in ' + esc(countryName(cc)) + '">' + flagOf(cc) + "</span> " : "";
-  return flag + "<" + tag + ' class="src" dir="auto" data-src="' + esc(item.source) + '" style="--h:' + srcHue(item.source) + '" title="' + (plat ? plat + (item.social ? " post (unverified)" : " video") + " · " : "") + "Show only " + esc(item.source) + '">' + esc(item.source) + "</" + tag + ">" + badge;
+  return flag + "<" + tag + ' class="src' + (t === "other" ? " unk" : "") + '" dir="auto" data-src="' + esc(item.source) + '" style="--h:' + srcHue(item.source) + '" title="' + (plat ? plat + (item.social ? " post (unverified)" : " video") + " · " : "") + (t === "other" ? "Lesser-known outlet found through Google News: counts less towards Top stories and Breaking · " : "") + "Show only " + esc(item.source) + '">' + esc(item.source) + "</" + tag + ">" + badge;
 }
 
 
@@ -869,7 +954,7 @@ function placeTag(item, related) {
 
 // "LIVE:" / "Live updates:" become a pill instead of headline text.
 const LIVE_RE = /^\s*(live(\s+updates?|\s+blog|\s+coverage)?|as it happened)\s*[:|\-–—]\s*/i;
-const isLive = (title) => LIVE_RE.test(title) || /\blive updates?\b|\blive blog\b/i.test(title);
+const isLive = (item) => item.live || LIVE_RE.test(item.title) || /\blive updates?\b|\blive blog\b/i.test(item.title);
 const liveTag = '<span class="live-tag" title="Live coverage, updated as it happens">LIVE</span>';
 
 // Figures stand out when skimming: money, percentages, large counts, death tolls.
@@ -879,13 +964,11 @@ function titleHTML(item, live) {
   return esc(t).replace(NUM_RE, (m) => '<span class="hnum">' + m + "</span>");
 }
 
-// A picture for big stories: the feed's own, a YouTube video's thumbnail, or another report's.
+// A picture for big stories: the lead report's own (or its YouTube thumbnail). Never another report's:
+// a picture from a different article can show the wrong person.
 const ytThumb = (i) => (i.id.startsWith("yt-") ? "https://i.ytimg.com/vi/" + i.id.slice(3) + "/mqdefault.jpg" : "");
-function storyImage(item, related) {
-  for (const i of [item, ...related]) { const u = i.image || ytThumb(i); if (u) return u; }
-  return "";
-}
-const imgHTML = (u) => u ? '<img class="thumb" src="' + esc(u) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">' : "";
+const storyImage = (item) => item.image || ytThumb(item);
+const imgHTML = (u) => u ? '<img class="thumb" src="' + esc(u) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onload="this.classList.add(\'ok\')" onerror="this.closest(\'.row\').classList.remove(\'has-img\');this.parentNode.remove()">' : "";
 
 // Market moves next to business headlines (markets.json, rebuilt with the feed).
 function setMarkets(quotes) {
@@ -909,7 +992,13 @@ function marketTag(item) {
 function topicChips(item, related) {
   if (item.lang === "ar") return "";
   // Names at least two of the story's outlets use, so one outlet's aside doesn't become a chip.
-  const names = storyTerms(item, related).filter((u) => u.name && u.key.length > 2 && u.srcs.size >= 2).slice(0, 2);
+  const names = [];
+  for (const u of storyTerms(item, related)) {
+    if (!u.name || u.key.length <= 2 || u.srcs.size < 2) continue;
+    if (names.some((n) => n.key.split(" ").some((w) => u.key.split(" ").includes(w)))) continue; // "Elizabeth Holmes", not also "Elizabeth"
+    names.push(u);
+    if (names.length >= 2) break;
+  }
   return names.map((u) => '<button class="kw-chip sm" data-kw="' + esc(u.text) + '" title="Show every headline that mentions ' + esc(u.text) + '">' + esc(u.text) + "</button>").join("");
 }
 
@@ -980,20 +1069,32 @@ function developing(item, related) {
 }
 
 const RISING_SKIP = new Set("south north east west central new united national global international world president minister government former state city breaking live update watch video opinion analysis exclusive".split(" "));
-// Words rising fastest: used in the last hour far more than in the five hours before.
+// Names rising fastest: used in the last hour far more than in the five hours before, by 3+ outlets.
+// Only names: a capitalised word that other headlines also use in lower case ("Map:", "Winner", "Foreign")
+// isn't one. A one-word name mostly seen inside a two-word one gives way to it ("Hillary", "Clinton" →
+// "Hillary Clinton").
+const RISING_MIN_OUTLETS = 3;
 function risingTerms(n) {
   const now = Date.now();
-  const recent = new Map(), before = new Map(), text = new Map();
+  const recent = new Map(), before = new Map(), text = new Map(), outlets = new Map(), lower = new Set();
   for (const i of state.items) {
     const age = now - Date.parse(i.published);
     if (age >= 6 * 3600e3 || i.lang === "ar" || hiddenSource(i.source)) continue;
+    for (const w of i.title.match(/\b[a-z][a-z’'-]{2,}\b/g) || []) lower.add(w);
     const m = age < 3600e3 ? recent : before;
-    for (const u of new Set(headlineUnits(i.title).filter((u) => u.name).map((u) => u.key))) m.set(u, (m.get(u) || 0) + 1);
-    for (const u of headlineUnits(i.title)) if (u.name && !text.has(u.key)) text.set(u.key, u.text);
+    const units = headlineUnits(i.title).filter((u) => u.name);
+    for (const k of new Set(units.map((u) => u.key))) {
+      m.set(k, (m.get(k) || 0) + 1);
+      if (m === recent) { let o = outlets.get(k); if (!o) outlets.set(k, (o = new Set())); o.add(i.source); }
+    }
+    for (const u of units) if (!text.has(u.key)) text.set(u.key, u.text);
   }
+  const absorbed = new Set();
+  for (const [k, c] of recent) if (k.includes(" ")) for (const w of k.split(" ")) if ((recent.get(w) || 0) <= c * 1.5) absorbed.add(w);
   const out = [];
   for (const [k, c] of recent) {
-    if (c < 3 || RISING_SKIP.has(k)) continue;
+    if (c < 3 || RISING_SKIP.has(k) || absorbed.has(k) || (outlets.get(k) || new Set()).size < RISING_MIN_OUTLETS) continue;
+    if (!k.includes(" ") && lower.has(k)) continue;
     const rate = c / ((before.get(k) || 0) / 5 + 1);
     if (rate >= 1.8) out.push({ key: k, text: text.get(k) || k, c, rate });
   }
@@ -1001,7 +1102,7 @@ function risingTerms(n) {
   out.sort((a, b) => b.rate * Math.log(b.c + 1) - a.rate * Math.log(a.c + 1));
   const chosen = [];
   for (const t of out) {
-    if (chosen.some((c) => c.key.includes(t.key) || t.key.includes(c.key))) continue;
+    if (chosen.some((c) => c.key.split(" ").some((w) => t.key.split(" ").includes(w)))) continue;
     chosen.push(t);
     if (chosen.length >= n) break;
   }
@@ -1026,7 +1127,7 @@ function rowHTML({ item, related }, idx) {
   if (breaking) cls.push("brk");
   const open = state.expanded.has(item.id);
   const topic = topicOf(item);
-  const live = isLive(item.title);
+  const live = isLive(item);
   if (state.density === "compact") return compactRowHTML(item, related, idx, cls, breaking, open, topic, live);
   const cov = coverage(item, related);
   const size = sizeClass(cov.weighted);
@@ -1043,7 +1144,9 @@ function rowHTML({ item, related }, idx) {
   // dir="auto": Arabic headlines read right to left. The summary shows on hover (tap ⋯ on a phone).
   h += '<a class="title" dir="auto" href="' + esc(item.url) + '" target="_blank" rel="noopener" data-id="' + item.id + '"' + (item.summary ? ' title="' + esc(item.summary) + '"' : "") + ">" + (live ? liveTag + " " : "") + mediaIcon(item) + titleHTML(item, live) + "</a>";
   // Big stories get a line of what happened, from the first report that has one.
-  const lede = size && !open ? (item.summary ? item : related.find((r) => r.summary)) : null;
+  // Summaries with leftover markup ('" data-large-file="https://…') are skipped.
+  const goodSum = (i) => i.summary && !/="|https?:\/\/|\[getty\]/i.test(i.summary);
+  const lede = size && !open ? (goodSum(item) ? item : related.find(goodSum)) : null;
   if (lede) h += '<div class="lede" dir="auto">' + esc(lede.summary) + "</div>";
   const thread = open || size ? threadFor(item, related) : [];
   h += '<div class="meta">' + (breaking ? '<span class="brk-tag">Breaking</span>' : developing(item, related) ? '<span class="dev-tag" title="3 or more reports in the last hour">Developing</span>' : "") + srcHTML(item, "button");
@@ -1386,7 +1489,7 @@ function helpHTML() {
     "<p>Each headline shows its source and how many reports it has. Hover over it (or tap <b>⋯</b> on a phone) for the exact time, 👍 / 👎 and search links. Layout, time range, alerts, Trends and Sources are under <b>⚙ View</b>.</p>" +
     "<p><b>👍</b> a source to make its reports lead their stories; <b>👎</b> one to hide it. Ratings stay in this browser only (no account). Manage them under Sources.</p>" +
     "<p><b>Reading the list:</b> bigger headlines are covered by more outlets, and the biggest get a picture and a line of what happened. The coloured strip on the left is the topic: <span class=\"tk\" data-topic=\"conflict\">conflict</span> <span class=\"tk\" data-topic=\"politics\">politics</span> <span class=\"tk\" data-topic=\"biz\">business</span> <span class=\"tk\" data-topic=\"tech\">tech</span> <span class=\"tk\" data-topic=\"science\">science &amp; health</span> <span class=\"tk\" data-topic=\"disaster\">disasters</span> <span class=\"tk\" data-topic=\"sport\">sport</span> <span class=\"tk\" data-topic=\"culture\">culture</span>. The flags next to <b>+N reports</b> show where the covering outlets are based; a 📍 flag and name show where the story happens. <b>Developing</b> means 3 or more reports in the last hour. <b>Rising</b> names are used far more in the last hour than before. Business headlines show the day's move of the market they mention. Sport and celebrity news is under <b>⚽ Sports &amp; culture</b>, and only stays in Top when 6 or more outlets cover it.</p>" +
-    "<p>Markers next to a source: <b>WIRE</b> a news agency; <b>?</b> a lesser-known outlet found through Google News (counts less towards Top stories and Breaking); <b>TG</b> / <b>BSKY</b> social posts, unverified (shown in OSINT; elsewhere hover over the name); 🔒 usually needs a subscription. Click a source's name to show only that source.</p>" +
+    "<p>Markers next to a source: <b>WIRE</b> a news agency; a name in <i>grey italics</i> is a lesser-known outlet found through Google News (counts less towards Top stories and Breaking); <b>TG</b> / <b>BSKY</b> social posts, unverified (shown in OSINT; elsewhere hover over the name); 🔒 usually needs a subscription. Click a source's name to show only that source.</p>" +
     "<p>Under <b>⚙ View</b>: headlines in English, العربية or both; text size; and <b>📲 Install app</b> to add the site to your home screen. <b>🔔 Alerts</b> notify you while the page is open. For alerts with the page closed, on any phone or computer (iPhone included), use <b>📣 Phone alerts</b>: install the free <a href=\"https://ntfy.sh\" target=\"_blank\" rel=\"noopener\">ntfy</a> app and subscribe to <b>news-sala-company-breaking</b>, or open that page in a browser and allow notifications. No account needed; each breaking story is sent once.</p>" +
     "<p><b>↺ Reset</b> clears the search and filters, closes everything and goes back to the default view. Your location, ratings, theme, alerts and sound stay as they are.</p></div></div>";
 }
@@ -1719,6 +1822,8 @@ document.addEventListener("click", (e) => {
   const cat = t.closest("[data-cat]");
   const src = t.closest("[data-src]");
   const rateBtn = t.closest("[data-rate]");
+  const fold = t.closest("[data-fold]");
+  if (fold) { state.unfolded.add(fold.dataset.fold); render(); return; }
   const ring = t.closest("[data-ring]");
   const ringClose = t.closest("[data-ring-close]");
   const dots = t.closest("[data-acts]");

@@ -351,7 +351,8 @@ select.chip { padding-right: 4px; }
 /* Pictures on big stories. */
 .row.has-img { display: flow-root; }
 .thumb-link { float: right; margin: 2px 0 6px 14px; }
-.thumb { display: block; width: 116px; height: 72px; object-fit: cover; border-radius: 8px; background: var(--neutral); }
+.thumb { display: block; width: 116px; height: 72px; object-fit: cover; border-radius: 8px; opacity: 0; transition: opacity .25s; }
+.thumb.ok { opacity: 1; }
 .row.huge .thumb { width: 168px; height: 100px; }
 [dir="rtl"] .thumb-link { float: left; margin: 2px 14px 6px 0; }
 
@@ -423,3 +424,10 @@ select.chip { padding-right: 4px; }
   .tdiv-big { display: none; }
   .run .row { margin-left: 6px; }
 }
+
+/* Lesser-known outlets found through Google News: a grey italic name instead of a "?" badge. */
+.src.unk { color: var(--muted); font-style: italic; font-weight: 500; }
+.src.unk::before { background: none; border: 1px dashed currentColor; width: 5px; height: 5px; }
+/* "+12 more from …": one outlet's extra headlines in the same hour. */
+.fold { display: block; width: 100%; text-align: left; margin: 0; padding: 6px 14px; border: 0; border-bottom: 1px solid var(--grid); background: none; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.fold:hover { color: var(--ink-2); text-decoration: underline; }
