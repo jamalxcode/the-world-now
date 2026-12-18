@@ -291,6 +291,7 @@ select.chip { padding-right: 4px; }
 .plat.wire { color: var(--blue); border-color: color-mix(in oklab, var(--blue) 40%, transparent); background: color-mix(in oklab, var(--blue) 8%, var(--surface)); }
 .plat.unk { background: none; border-style: dashed; color: var(--muted); font-weight: 600; }
 .pay { font-size: 11px; cursor: help; filter: grayscale(.3); }
+.flag { cursor: help; font-size: 0.95em; }
 .acts-sum { flex-basis: 100%; color: var(--ink-2); font-size: 13px; line-height: 1.5; padding-top: 4px; }
 [dir="rtl"], .title[dir="auto"]:lang(ar) { text-align: start; }
 

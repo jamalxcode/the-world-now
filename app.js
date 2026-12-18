@@ -363,6 +363,52 @@ const PAYWALLED = new Set(["FT", "Financial Times", "WSJ", "The Wall Street Jour
   "The New York Times", "Washington Post", "The Washington Post", "Telegraph", "The Telegraph", "The Times", "Haaretz", "Barron's", "The Atlantic", "Foreign Policy",
   "Nikkei Asia", "Business Insider", "Le Monde", "SCMP", "South China Morning Post", "The Information"]);
 
+// Where each outlet is based, for the flag shown before its name (outlets found through Google News that
+// aren't listed here get none). Separate from a source's "country" in sources*.json, which also tags stories.
+const OUTLET_COUNTRY = new Map(Object.entries({
+  US: ["USA Today", "New York Post", "Page Six", "Los Angeles Times", "The Seattle Times", "Tampa Bay Times", "ABC News - Breaking News, Latest News and Videos", "CNET", "Engadget", "Gizmodo", "Yahoo", "Yahoo News", "Yahoo Finance", "Yahoo Sports", "ESPN", "CBS Sports", "NBC Sports", "Bleacher Report", "Sports Illustrated", "Variety", "The Hollywood Reporter", "Entertainment Weekly", "E! News", "TMZ", "Investor's Business Daily", "The Bulwark", "9to5Mac", "9to5Google", "Kotaku", "Polygon.com", "BGR", "PhoneArena", "The Weather Channel", "Space", "NFL.com", "NBA.com", "AP", "Associated Press", "AP News", "NYT", "The New York Times", "NYT Business", "NYT Tech", "NPR", "NBC News", "CBS News", "BNO News", "Washington Post", "The Washington Post", "ABC News", "Fox News", "LA Times", "Politico", "The Hill", "Axios", "State Dept", "The Atlantic", "Semafor", "Christian Science Monitor", "The Intercept", "Bloomberg", "Bloomberg.com", "CNBC", "CNBC World", "MarketWatch", "Federal Reserve", "gCaptain", "Ars Technica", "The Verge", "Wired", "TechCrunch", "Hacker News", "BleepingComputer", "The Record", "CISA Advisories", "Krebs on Security", "Defense One", "Foreign Policy", "The War Zone", "Breaking Defense", "Long War Journal", "Defense News", "Military Times", "Task & Purpose", "USNI News", "US DoD", "ISW", "CNN", "CNN بالعربية", "PBS NewsHour", "PBS", "WSJ", "The Wall Street Journal", "USGS Quakes M4.5+", "NASA", "ScienceDaily", "Forbes", "Fortune", "Voice of America", "Radio Free Europe/Radio Liberty", "Al-Monitor", "Business Insider", "Barron's", "The Information"],
+  GB: ["The Sun", "The Register", "Phys.org", "Reuters", "BBC", "BBC News", "BBC Business", "BBC Tech", "BBC Middle East", "BBC عربي", "Guardian", "The Guardian", "Guardian Business", "Guardian Tech", "FT", "Financial Times", "The Economist", "Sky News", "The New European", "The Independent", "Telegraph", "The Telegraph", "The Times", "Middle East Monitor", "Middle East Eye", "The New Arab", "العربي الجديد", "Iran International", "UK Defence Journal", "UK MOD", "Nature", "Asharq Al-Awsat", "الشرق الأوسط"],
+  QA: ["Al Jazeera", "Al Jazeera English", "الجزيرة", "الجزيرة نت", "Gulf Times", "Doha News", "The Peninsula"],
+  DE: ["DW.com", "DW", "DW News", "DW عربية", "Deutsche Welle"],
+  FR: ["Le Monde", "France 24", "AFP", "Agence France-Presse", "Euronews", "يورونيوز", "Naval News", "The Africa Report", "Africanews"],
+  NL: ["Bellingcat", "The Moscow Times", "Moscow Times"],
+  LV: ["Meduza"],
+  BE: ["Crisis Group"],
+  UY: ["MercoPress"],
+  AU: ["ABC Australia", "ABC (Australia)", "Sydney Morning Herald", "The Sydney Morning Herald"],
+  TR: ["Anadolu", "Anadolu Agency", "TRT World"],
+  HK: ["SCMP", "South China Morning Post"],
+  JP: ["Japan Times", "The Japan Times", "Nikkei Asia", "Kyodo News"],
+  SG: ["CNA", "The Straits Times"],
+  PK: ["Dawn", "The Express Tribune", "Geo News"],
+  IN: ["The Hindu", "Times of India", "The Times of India", "Hindustan Times", "India Today", "NDTV", "WION"],
+  AR: ["Buenos Aires Times"],
+  UA: ["Kyiv Independent", "Ukrainska Pravda", "Ukrinform"],
+  RU: ["RT", "RT Arabic", "Sputnik", "TASS", "Pravda"],
+  KR: ["Yonhap", "Yonhap News Agency"],
+  CN: ["Xinhua"],
+  CA: ["The Globe and Mail", "CBC", "Toronto Star"],
+  ES: ["El País English"],
+  AE: ["The National", "Gulf News", "Khaleej Times", "سكاي نيوز عربية", "Sky News Arabia", "الإمارات اليوم", "Al Arabiya", "Al Arabiya English", "العربية", "الخليج", "البيان"],
+  KW: ["Times Kuwait", "Kuwait Times", "Arab Times", "Arab Times Kuwait News", "KUNA", "Kuwait News Agency", "KUNA - Kuwait News Agency", "الراي", "القبس", "الأنباء", "الجريدة", "كونا", "وكالة الأنباء الكويتية"],
+  SA: ["Saudi Gazette", "Arab News", "عكاظ", "سبق", "الشرق", "الشرق للأعمال"],
+  OM: ["Oman Observer", "Times of Oman", "الرؤية"],
+  BH: ["مرآة البحرين"],
+  JO: ["Jordan News"],
+  LB: ["Naharnet Lebanon"],
+  EG: ["Egypt Independent", "Daily News Egypt"],
+  LY: ["Libya Herald"],
+  SY: ["Syria Direct", "Enab Baladi English", "The Syrian Observer"],
+  PS: ["Palestine News Network", "القدس"],
+  IR: ["IRNA", "Mehr News"],
+  IL: ["The Times of Israel", "Haaretz", "Times of Israel", "The Jerusalem Post", "Jerusalem Post", "Ynetnews"],
+  IQ: ["السومرية", "المدى"],
+  MA: ["هسبريس"],
+  TN: ["نواة"],
+}).flatMap(([cc, names]) => names.map((n) => [n, cc])));
+// "KW" -> 🇰🇼 (regional indicator letters).
+const flagOf = (cc) => String.fromCodePoint(...[...cc].map((ch) => 0x1f1a5 + ch.charCodeAt(0)));
+
 let configured = new Set(); // names of the sources in our own feeds, set when data loads
 function tier(item) {
   if (item.social) return "social";
@@ -682,7 +728,9 @@ function srcHTML(item, tag) {
   else if (t === "wire") badge = ' <span class="plat wire" title="News agency: the original source many outlets reprint">WIRE</span>';
   else if (t === "other") badge = ' <span class="plat unk" title="Lesser-known outlet, found through Google News: counts less towards Top stories and Breaking">?</span>';
   if (PAYWALLED.has(item.source) && !item.id.startsWith("yt-")) badge += ' <span class="pay" title="Usually needs a subscription">🔒</span>';
-  return "<" + tag + ' class="src" dir="auto" data-src="' + esc(item.source) + '" style="--h:' + srcHue(item.source) + '" title="Show only ' + esc(item.source) + '">' + esc(item.source) + "</" + tag + ">" + badge;
+  const cc = OUTLET_COUNTRY.get(item.source);
+  const flag = cc ? '<span class="flag" title="Based in ' + esc(countryName(cc)) + '">' + flagOf(cc) + "</span> " : "";
+  return flag + "<" + tag + ' class="src" dir="auto" data-src="' + esc(item.source) + '" style="--h:' + srcHue(item.source) + '" title="Show only ' + esc(item.source) + '">' + esc(item.source) + "</" + tag + ">" + badge;
 }
 
 function rowHTML({ item, related }, idx) {
