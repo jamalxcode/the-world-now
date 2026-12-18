@@ -58,6 +58,8 @@ jobs:
           ./fetch -sources sources-near.json -out _site/near.json -outstart _site/near-start.json -outnew _site/near-new.json -carry https://news.sala.company/near.json || echo "near.json skipped"
           # Arabic headlines for the page's العربية / Both setting.
           ./fetch -sources sources-ar.json -out _site/ar.json -outnew _site/ar-new.json -carry https://news.sala.company/ar.json || echo "ar.json skipped"
+          # Market moves next to business headlines (Yahoo Finance's public chart data). If it fails, keep the last ones.
+          ./fetch -markets _site/markets.json || curl -sSf --max-time 20 https://news.sala.company/markets.json -o _site/markets.json || echo "markets.json skipped"
           # version.json: what the page polls (a few bytes) to learn whether anything changed.
           v() { [ -f "_site/$1" ] && jq -r .generated_at "_site/$1" || echo ""; }
           jq -n --arg feed "$(v feed.json)" --arg near "$(v near.json)" --arg ar "$(v ar.json)" '{feed: $feed, near: $near, ar: $ar}' > _site/version.json

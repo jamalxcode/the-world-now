@@ -89,6 +89,8 @@ type Item struct {
 	Via string `json:"via,omitempty"`
 	// Also: outlets that ran a near-identical copy (folded into this, the earliest).
 	Also []string `json:"also,omitempty"`
+	// Image: a picture the feed gives for the story (https only), shown as a thumbnail on big stories.
+	Image string `json:"image,omitempty"`
 
 	t time.Time
 }
@@ -97,6 +99,7 @@ type Item struct {
 type entry struct {
 	id, title, url, summary, outlet string
 	media                           string // hint from the source's markup: "video", "audio" or ""
+	image                           string // picture from the feed (https), or ""
 	t                               time.Time
 }
 
@@ -136,7 +139,14 @@ func main() {
 	startHours := flag.Int("starthours", 6, "hours of headlines in -outstart")
 	breakingOut := flag.String("breaking", "", "also write the stories breaking now here (for the app's background alerts)")
 	breakingPrev := flag.String("breakingprev", "", "URL of the previously published breaking.json: stories it already alerted aren't alerted again")
+	marketsOut := flag.String("markets", "", "only write market prices (for business headlines) to this file, then exit")
 	flag.Parse()
+	if *marketsOut != "" {
+		if err := writeMarkets(*marketsOut); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 
 	raw, err := os.ReadFile(*srcPath)
 	if err != nil {
@@ -516,6 +526,7 @@ func fetchSource(client *http.Client, src Source, cutoff, now time.Time, limit i
 			Media:     detectMedia(e.media, e.url, e.title),
 			Geo:       geo,
 			Via:       detectVia(e.summary, name),
+			Image:     e.image,
 			t:         e.t,
 		})
 		if len(items) >= limit {

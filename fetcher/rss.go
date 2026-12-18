@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -25,11 +26,15 @@ type xmlItem struct {
 	Description string    `xml:"description"`
 	Summary     string    `xml:"summary"`
 	Source      string    `xml:"source"`
+	Encoded     string    `xml:"encoded"` // content:encoded (full HTML), only read for its first <img>
 	// Media hints: RSS <enclosure>, Media RSS <media:content> (bare or inside <media:group>).
 	// Atom <content> and content:encoded also land in Media, harmlessly: their type is html/text.
 	Enclosures []xmlMedia `xml:"enclosure"`
 	Media      []xmlMedia `xml:"content"`
 	MediaGroup []xmlMedia `xml:"group>content"`
+	// Pictures: Media RSS <media:thumbnail> (bare or inside <media:group>).
+	Thumbs      []xmlMedia `xml:"thumbnail"`
+	GroupThumbs []xmlMedia `xml:"group>thumbnail"`
 }
 
 type xmlLink struct {
@@ -42,6 +47,59 @@ type xmlLink struct {
 type xmlMedia struct {
 	Type   string `xml:"type,attr"`
 	Medium string `xml:"medium,attr"`
+	URL    string `xml:"url,attr"`
+}
+
+var (
+	imgSrcRE   = regexp.MustCompile(`(?i)<img[^>]+src\s*=\s*["']([^"']+)["']`)
+	imgExtRE   = regexp.MustCompile(`(?i)\.(jpe?g|png|webp|gif|avif)(\?|$)`)
+	pixelURLRE = regexp.MustCompile(`(?i)(pixel|spacer|blank|1x1|tracking|feedburner|gravatar|/ads?/|doubleclick|share|icon|logo)`)
+)
+
+// imageHint returns a picture for the item, if its feed gives one: a thumbnail, an image enclosure or
+// media:content, else the first <img> in its description. Only https addresses (the page is https).
+func imageHint(it xmlItem) string {
+	ok := func(u string) string {
+		u = strings.TrimSpace(strings.ReplaceAll(u, "&amp;", "&"))
+		if strings.HasPrefix(u, "//") {
+			u = "https:" + u
+		}
+		if !strings.HasPrefix(u, "https://") || len(u) > 600 || pixelURLRE.MatchString(u) {
+			return ""
+		}
+		return webLink(u)
+	}
+	for _, list := range [][]xmlMedia{it.Thumbs, it.GroupThumbs} {
+		for _, m := range list {
+			if u := ok(m.URL); u != "" {
+				return u
+			}
+		}
+	}
+	for _, list := range [][]xmlMedia{it.Enclosures, it.Media, it.MediaGroup} {
+		for _, m := range list {
+			if m.Medium == "image" || strings.HasPrefix(m.Type, "image/") || (m.Medium == "" && m.Type == "" && imgExtRE.MatchString(m.URL)) {
+				if u := ok(m.URL); u != "" {
+					return u
+				}
+			}
+		}
+	}
+	for _, l := range it.Links {
+		if l.Rel == "enclosure" && strings.HasPrefix(l.Type, "image/") {
+			if u := ok(l.Href); u != "" {
+				return u
+			}
+		}
+	}
+	for _, html := range []string{it.Description, it.Summary, it.Encoded} {
+		if m := imgSrcRE.FindStringSubmatch(html); m != nil {
+			if u := ok(m[1]); u != "" {
+				return u
+			}
+		}
+	}
+	return ""
 }
 
 // mediaHint returns "video" or "audio" if the item carries such a file.
@@ -112,6 +170,7 @@ func parseFeed(body []byte) ([]entry, error) {
 			summary: truncate(cleanText(firstNonEmpty(it.Description, it.Summary)), 280),
 			outlet:  cleanText(it.Source),
 			media:   mediaHint(it),
+			image:   imageHint(it),
 			t:       parseDate(firstNonEmpty(it.PubDate, it.Published, it.Date, it.Updated)),
 		}
 		if e.title == "" && e.summary != "" { // title-less feeds (e.g. microblogs)

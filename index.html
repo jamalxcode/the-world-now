@@ -52,6 +52,7 @@
         <!-- One slim bar: what you use all the time. Everything else lives in the ⚙ View menu. -->
         <div class="controls mainbar">
           <button class="chip reset" id="btn-reset" title="Start over: Near me, last 24 hours, no search, grouped stories, everything collapsed. Keeps your location and ratings. (key x)">↺</button>
+          <button class="chip reset" id="btn-density" aria-pressed="false" title="Comfortable / compact: one headline per line, about twice as many on screen (key d)">≡</button>
           <div class="seg cats" id="cats" role="group" aria-label="Category"></div>
           <label class="place chip" title="Your location: Near me starts here, then its neighbourhood and region. Set from your device's time zone; change it here.">📍
             <select id="country" aria-label="Your location"></select>
@@ -134,6 +135,7 @@
       <div class="layout">
         <div class="main">
           <section id="panel" class="card panel" hidden></section>
+          <div id="trendbar" class="trendbar" hidden aria-label="Names rising in the last hour"></div>
           <section id="topstories" class="top-stories" hidden aria-label="Top stories now"></section>
           <main id="feed" class="card feed"><div class="empty">Loading headlines…</div></main>
         </div>

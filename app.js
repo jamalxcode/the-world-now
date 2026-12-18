@@ -4,7 +4,7 @@
 
 const CATS = [
   ["near", "📍 Near me"], ["all", "All"], ["video", "📺 Videos"], ["top", "Top"], ["world", "World"], ["mideast", "Middle East"], ["osint", "OSINT"],
-  ["defense", "Defense"], ["biz", "Business"], ["tech", "Tech"], ["hazard", "Hazards"], ["science", "Science"],
+  ["defense", "Defense"], ["biz", "Business"], ["tech", "Tech"], ["hazard", "Hazards"], ["science", "Science"], ["culture", "⚽ Sports & culture"],
 ];
 const STOP = new Set(("about above after again against also among amid amidst around because been before being below between both could does doing down during each from further have having here into itself just more most much near only other over said says same should some such than that their them then there these they this those through under until very were what when where which while with would your will year years week weeks today first last back news live update updates latest video watch report reports breaking urgent according officials official people told january february march april june july august september october november december monday tuesday wednesday thursday friday saturday sunday".split(" ")));
 
@@ -132,7 +132,13 @@ const state = {
   view: [],
   timers: [],
   loading: false,
+  markets: [], // markets.json quotes, each with a compiled .re
 };
+// "New since your last visit": when this browser last had the page open (updated as you leave it).
+let visitMark = store.get("seen-at", 0);
+let hiddenAt = 0;
+const saveSeen = () => store.set("seen-at", Date.now());
+window.addEventListener("pagehide", saveSeen);
 
 // ---------- data ----------
 
@@ -200,10 +206,12 @@ async function load(manual) {
       let data = null, hours = 48;
       if (!want48) { data = await maybe(getJSON("feed-24h.json" + tag("feed"))); hours = 24; }
       if (!data) { data = await getJSON("feed.json" + tag("feed")); hours = 48; }
-      const [near, ar] = await Promise.all([
+      const [near, ar, mk] = await Promise.all([
         wantNear || (wantEn && state.near) ? maybe(getJSON("near.json" + tag("near"))) : null,
         wantAr ? maybe(getJSON("ar.json" + tag("ar")).then(tagArabic)) : null,
+        maybe(getJSON("markets.json?t=" + Math.floor(Date.now() / 300e3))),
       ]);
+      if (mk && mk.quotes) setMarkets(mk.quotes);
       changed = !state.data || state.data.generated_at !== data.generated_at || hours !== state.loadedHours || !!ar !== !!state.ar ||
         (near && (!state.near || state.near.generated_at !== near.generated_at)) || (ar && state.ar && state.ar.generated_at !== ar.generated_at);
       state.data = data;
@@ -550,7 +558,7 @@ function filtered() {
     !hiddenSource(i.source) && langOk(i) &&
     (state.cat === "near" ? true
       : i.category === "local" ? false
-      : state.cat === "all" || (state.cat === "video" ? i.media === "video" : i.category === state.cat)) &&
+      : state.cat === "all" || (state.cat === "video" ? i.media === "video" : state.cat === "culture" ? soft(i) : i.category === state.cat)) &&
     (!state.source || i.source === state.source) &&
     (!q || i.title.toLowerCase().includes(q) || i.source.toLowerCase().includes(q) || (i.summary || "").toLowerCase().includes(q)));
 }
@@ -558,6 +566,8 @@ function filtered() {
 function render() {
   const list = filtered();
   let view = preferFavourites(state.cluster ? clusterItems(list) : list.map((item) => ({ item, related: [] })));
+  // Top keeps sport and celebrity news only when it's huge; the rest is under ⚽ Sports & culture.
+  if (state.cat === "top") view = view.filter((s) => !soft(s.item) || coverage(s.item, s.related).outlets >= HUGE_SOFT);
   let sections = null;
   if (state.cat === "near" && state.country) {
     // Split into rings; within each ring stories stay newest first.
@@ -596,25 +606,78 @@ function render() {
     let h = "";
     for (const sec of sections) {
       h += '<h2 class="ring" data-n="' + sec.n + '"><span>' + (sec.n === 0 ? "📍 " : "") + esc(sec.title) + '</span><span class="ring-n">' + sec.count + " stor" + (sec.count === 1 ? "y" : "ies") + "</span></h2>";
-      for (let i = sec.start; i < sec.start + sec.count - sec.more; i++) h += rowHTML(state.view[i], i);
+      h += rowsHTML(sec.start, sec.start + sec.count - sec.more);
       if (sec.more) h += '<button class="ring-more" data-ring="' + sec.n + '">See all ' + sec.count + " from " + esc(sec.title) + " →</button>";
       else if (sec.count > SECTION_CAP + 2) h += '<button class="ring-more" data-ring-close="' + sec.n + '">Show fewer from ' + esc(sec.title) + "</button>";
     }
     feed.innerHTML = h;
   } else {
-    let h = "", last = "";
+    // Time dividers, each with how many stories it holds and its biggest one; "new since your last visit"
+    // where your last visit falls.
+    const buckets = [];
     state.view.forEach((s, idx) => {
       const b = timeBucket(s.newest || s.item.published);
-      if (b !== last) { h += '<div class="tdiv">' + b + "</div>"; last = b; }
-      h += rowHTML(s, idx);
+      if (!buckets.length || buckets[buckets.length - 1].name !== b) buckets.push({ name: b, start: idx, end: idx + 1 });
+      else buckets[buckets.length - 1].end = idx + 1;
     });
+    const mark = visitMark && Date.now() - visitMark > 10 * 60e3 && Date.now() - visitMark < 48 * 3600e3 ? visitMark : 0;
+    let markAt = -1;
+    if (mark) {
+      markAt = state.view.findIndex((s) => Date.parse(s.newest || s.item.published) <= mark);
+      if (markAt <= 0) markAt = -1; // nothing new, or everything is
+    }
+    let h = "";
+    for (const b of buckets) {
+      let big = null, bigW = 0;
+      for (let i = b.start; i < b.end; i++) {
+        const s = state.view[i];
+        if (!s.related.length) continue;
+        const w = coverage(s.item, s.related).weighted;
+        if (w > bigW) { bigW = w; big = s; }
+      }
+      const n = b.end - b.start;
+      h += '<div class="tdiv"><span>' + b.name + '</span><span class="tdiv-n">' + n + " stor" + (n === 1 ? "y" : "ies") + "</span>" +
+        (big && bigW >= 3 && n > 3 ? '<span class="tdiv-big">Biggest: <button class="link" data-jump="' + big.item.id + '" dir="auto">' + esc(cleanHeadline(big.item.title)) + "</button></span>" : "") + "</div>";
+      if (markAt > b.start && markAt < b.end) {
+        h += rowsHTML(b.start, markAt) + visitLine(mark) + rowsHTML(markAt, b.end);
+      } else {
+        if (markAt === b.start) h += visitLine(mark);
+        h += rowsHTML(b.start, b.end);
+      }
+    }
     feed.innerHTML = h;
   }
   renderHiddenNote(list);
+  renderTrendbar();
   renderTop();
   renderRail();
   renderCatCounts();
   if (state.panel === "heat") renderPanel();
+}
+
+// Rows from..to, with runs of 3+ single headlines from one outlet in a row grouped under one header
+// ("🇬🇧 Reuters · 5 in a row") instead of repeating its name on every row.
+const RUN_MIN = 3;
+function rowsHTML(from, to) {
+  let h = "";
+  for (let i = from; i < to; ) {
+    const src = state.view[i].item.source;
+    let j = i;
+    if (state.density !== "compact" && state.cluster && !state.source) while (j < to && !state.view[j].related.length && state.view[j].item.source === src) j++;
+    if (j - i >= RUN_MIN) {
+      h += '<div class="run"><div class="run-head">' + srcHTML(state.view[i].item, "button") + '<span class="run-n">' + (j - i) + " in a row</span></div>";
+      for (let k = i; k < j; k++) h += rowHTML(state.view[k], k);
+      h += "</div>";
+      i = j;
+    } else {
+      h += rowHTML(state.view[i], i);
+      i++;
+    }
+  }
+  return h;
+}
+function visitLine(mark) {
+  return '<div class="visit-line"><span>Up to here is new since your last visit, ' + timeAgo(new Date(mark).toISOString()) + " ago</span></div>";
 }
 
 function renderHiddenNote() {
@@ -644,6 +707,7 @@ function topStories() {
     for (const i of all) weight.set(i.source, Math.max(weight.get(i.source) || 0, TIER_WEIGHT[tier(i)]));
     const weighted = [...weight.values()].reduce((a, b) => a + b, 0);
     if (weighted < 3) continue; // about three established outlets' worth
+    if (soft(s.item) && sources.size < HUGE_SOFT && state.cat !== "culture") continue; // sport / celebrity only when huge
     const newest = Math.max(...all.map((i) => Date.parse(i.published)));
     const ageH = (now - newest) / 3600e3;
     const breaking = all.some((i) => state.breakingIds.has(i.id));
@@ -668,10 +732,11 @@ function renderTop() {
   el.innerHTML = '<div class="ts-head"><h2>Top stories now</h2><span class="ts-sub">most-reported in the last 6 hours</span><button class="chip" data-top-toggle title="Hide top stories">Hide</button></div>' +
     '<div class="ts-grid">' + top.map((t) => {
       const others = t.sources.filter((s) => s !== t.lead.source);
+      const flags = coverageFlags(t.sources.map((source) => ({ source })));
       return '<article class="ts-card' + (t.breaking ? " brk" : "") + '">' +
         '<div class="ts-tags">' + (t.breaking ? '<span class="brk-tag">Breaking</span>' : "") + (state.cat === "near" && t.ring < 3 ? '<span class="ts-place">' + (t.ring === 0 ? "📍 " : "") + esc(titles[t.ring]) + "</span>" : "") + "</div>" +
         '<a class="ts-title" dir="auto" href="' + esc(t.lead.url) + '" target="_blank" rel="noopener" data-id="' + t.lead.id + '">' + mediaIcon(t.lead) + esc(t.lead.title) + "</a>" +
-        '<div class="ts-foot"><span title="' + esc(t.sources.join(", ")) + '">' + esc(t.lead.source) + (others.length ? " + " + others.length + " more" : "") + '</span> · <span data-t="' + new Date(t.newest).toISOString() + '">' + timeAgo(new Date(t.newest).toISOString()) + "</span>" +
+        '<div class="ts-foot"><span title="' + esc(t.sources.join(", ")) + '">' + esc(t.lead.source) + (others.length ? " + " + others.length + " more" : "") + "</span>" + flags + ' · <span data-t="' + new Date(t.newest).toISOString() + '">' + timeAgo(new Date(t.newest).toISOString()) + "</span>" +
         '<button class="ts-all" data-jump="' + t.lead.id + '" title="Show all ' + t.reports + ' reports in the feed">' + t.reports + " reports →</button></div></article>";
     }).join("") + "</div>";
 }
@@ -723,14 +788,233 @@ function syndHTML(item) {
 function srcHTML(item, tag) {
   const t = tier(item);
   let badge = "";
-  if (item.social) badge = ' <span class="plat" title="Social post: unverified">' + (item.id.startsWith("tg-") ? "TG" : "BSKY") + "</span>";
-  else if (item.id.startsWith("yt-")) badge = ' <span class="plat" title="Video from the outlet\'s YouTube channel">YT</span>';
+  // TG / BSKY / YT only in the OSINT tab, where it matters; elsewhere it's in the name's tooltip.
+  const plat = item.social ? (item.id.startsWith("tg-") ? "Telegram" : "Bluesky") : item.id.startsWith("yt-") ? "YouTube" : "";
+  if (plat && state.cat === "osint") badge = ' <span class="plat" title="' + (item.social ? "Social post: unverified" : "Video from the outlet\'s YouTube channel") + '">' + { Telegram: "TG", Bluesky: "BSKY", YouTube: "YT" }[plat] + "</span>";
+  else if (plat) badge = "";
   else if (t === "wire") badge = ' <span class="plat wire" title="News agency: the original source many outlets reprint">WIRE</span>';
   else if (t === "other") badge = ' <span class="plat unk" title="Lesser-known outlet, found through Google News: counts less towards Top stories and Breaking">?</span>';
   if (PAYWALLED.has(item.source) && !item.id.startsWith("yt-")) badge += ' <span class="pay" title="Usually needs a subscription">🔒</span>';
   const cc = OUTLET_COUNTRY.get(item.source);
   const flag = cc ? '<span class="flag" title="Based in ' + esc(countryName(cc)) + '">' + flagOf(cc) + "</span> " : "";
-  return flag + "<" + tag + ' class="src" dir="auto" data-src="' + esc(item.source) + '" style="--h:' + srcHue(item.source) + '" title="Show only ' + esc(item.source) + '">' + esc(item.source) + "</" + tag + ">" + badge;
+  return flag + "<" + tag + ' class="src" dir="auto" data-src="' + esc(item.source) + '" style="--h:' + srcHue(item.source) + '" title="' + (plat ? plat + (item.social ? " post (unverified)" : " video") + " · " : "") + "Show only " + esc(item.source) + '">' + esc(item.source) + "</" + tag + ">" + badge;
+}
+
+
+// ---------- reading aids ----------
+// Topics from the headline's words, for the colour strip on each row and for keeping sport and
+// celebrity news out of Top. First match wins, so the order matters; a source's category is the fallback.
+const TOPICS = [
+  ["sport", "Sport", /\b(nfl|nba|mlb|nhl|mls|fifa|uefa|premier league|champions league|la liga|serie a|bundesliga|ligue 1|world cup|olympics?|paralympics?|grand prix|formula (1|one)|f1|motogp|wimbledon|us open|ufc|boxer|boxing (title|champion|match|bout)|cricket|wickets?|ipl|test match|test day|ashes|odi|t20|rugby|golfer|pga tour|ryder cup|masters tournament|tennis|football|soccer|quarterback|qb|touchdown|playoffs?|super bowl|cfp|ncaa|bowl game|striker|midfielder|goalkeeper|transfer window|innings|49ers|chargers|dallas cowboys|new england patriots|lakers|celtics|yankees|dodgers|real madrid|barcelona|manchester (united|city)|man (utd|city)|arsenal|liverpool|chelsea|tottenham|al[- ]nassr|al[- ]hilal|ronaldo|messi|mbapp[eé]|lebron|heisman)\b/i],
+  ["culture", "Culture", /\b(kardashians?|taylor swift|beyonc[eé]|celebrit(y|ies)|actor|actress|singer|rapper|pop star|album|box office|netflix|hbo|disney|movie|film|sitcom|tv series|grammys?|oscars?|emmys?|golden globes?|red carpet|hollywood|bollywood|k-pop|concert|music festival|royal family|prince harry|meghan|king charles|princess|influencer|reality (tv|show)|fashion week)\b/i],
+  ["disaster", "Disaster", /\b(earthquakes?|quake|floods?|flooding|storms?|hurricanes?|typhoons?|cyclones?|tornado(es)?|wildfires?|bushfires?|blaze|volcan(o|ic)|eruption|tsunami|landslides?|avalanche|drought|heatwave|blizzard|crash(es)?|derail|explosion|blast|collapse|miners?|rescuers?|evacuat)/i],
+  ["conflict", "Conflict", /\b(war|wars|strikes?|airstrikes?|missiles?|drones?|troops|military|army|soldiers|killed|attacks?|ceasefire|truce|hostages?|shelling|rebels?|militants?|militia|houthis?|hamas|hezbollah|idf|offensive|invasion|frontline|weapons?|nuclear|bomb(ing|s)?|gunmen|terror(ist|ism)?|navy|warship|sanctions)\b/i],
+  ["biz", "Business", /\b(markets?|stocks?|shares|economy|economic|inflation|central bank|interest rates?|rate (hike|cut)|gdp|trade|tariffs?|oil|crude|opec|companies|company|deal|merger|acquisition|billion|million|earnings|profit|revenue|ipo|investors?|bonds?|currency|yuan|yen|dollar|euro|bitcoin|crypto|bank|banks|startup|layoffs?|jobs report|retail|exports?|imports?)\b/i],
+  ["tech", "Tech", /\b(ai|artificial intelligence|chips?|chipmakers?|semiconductors?|software|openai|anthropic|chatgpt|nvidia|apple|google|microsoft|meta|amazon|tesla|spacex|starlink|cyber(attack|security)?|hack(ers?|ed)?|data breach|smartphones?|iphone|robots?|quantum|app store|broadband|satellites?)\b/i],
+  ["science", "Science & health", /\b(study|scientists?|researchers?|research|nasa|space|telescope|asteroid|planet|mars|moon|climate|emissions|vaccines?|virus|disease|health|cancer|outbreak|pandemic|measles|bird flu|hospital|doctors?|medic(al|ine)|drug|fda|who)\b/i],
+  ["politics", "Politics", /\b(elections?|vote|voters|polls?|parliament|senate|senators?|congress|congressional|president|presidential|prime minister|minister|government|party|campaign|lawmakers|democrats?|republicans?|gop|midterms?|court|judge|ruling|supreme court|white house|kremlin|trump|biden|putin|xi|modi|starmer|netanyahu|erdogan|cabinet|protest(ers|s)?|coup|referendum|diplomat(s|ic)?|summit|talks|treaty|visa|immigration)\b/i],
+];
+const CAT_TOPIC = { hazard: "disaster", defense: "conflict", osint: "conflict", biz: "biz", tech: "tech", science: "science" };
+const topicCache = new Map();
+function topicOf(item) {
+  let t = topicCache.get(item.id);
+  if (t === undefined) {
+    const title = item.lang === "ar" ? "" : cleanHeadline(item.title);
+    const hit = TOPICS.find(([, , re]) => re.test(title));
+    t = hit ? hit[0] : CAT_TOPIC[item.category] || "";
+    if (topicCache.size > 20000) topicCache.clear();
+    topicCache.set(item.id, t);
+  }
+  return t;
+}
+const topicLabel = (k) => (TOPICS.find((t) => t[0] === k) || [, ""])[1];
+const SOFT = new Set(["sport", "culture"]);
+const soft = (item) => SOFT.has(topicOf(item));
+const HUGE_SOFT = 6; // a sport or celebrity story this widely covered stays in Top
+
+// How widely a story is covered: each outlet once, weighted by tier (as Top stories counts it).
+function coverage(item, related) {
+  const weight = new Map();
+  for (const i of [item, ...related]) weight.set(i.source, Math.max(weight.get(i.source) || 0, TIER_WEIGHT[tier(i)]));
+  let w = 0;
+  for (const v of weight.values()) w += v;
+  return { outlets: weight.size, weighted: w };
+}
+const sizeClass = (w) => (w >= 6 ? "huge" : w >= 3 ? "big" : "");
+
+// Flags of the countries a story's outlets are based in ("covered from 🇺🇸🇬🇧🇶🇦").
+function coverageFlags(all, max = 6) {
+  const seen = new Map();
+  for (const i of all) { const cc = OUTLET_COUNTRY.get(i.source); if (cc) seen.set(cc, (seen.get(cc) || 0) + 1); }
+  if (seen.size < 2) return "";
+  const ccs = [...seen.keys()].sort((a, b) => seen.get(b) - seen.get(a));
+  return '<span class="cov" title="Covered by outlets in ' + esc(ccs.map(countryName).join(", ")) + '">' + ccs.slice(0, max).map(flagOf).join("") +
+    (ccs.length > max ? '<span class="cov-n">+' + (ccs.length - max) + "</span>" : "") + "</span>";
+}
+
+// Where the story happens, when that isn't where the outlet is based: "🇯🇵 Japan".
+function placeTag(item, related) {
+  let geo = item.geo && item.geo.length ? item.geo : null;
+  if (!geo) {
+    const votes = new Map();
+    for (const r of related) for (const c of r.geo || []) votes.set(c, (votes.get(c) || 0) + 1);
+    const best = [...votes].sort((a, b) => b[1] - a[1])[0];
+    if (best && best[1] >= 2) geo = [best[0]];
+  }
+  if (!geo || geo.length > 2) return "";
+  const home = OUTLET_COUNTRY.get(item.source);
+  if (geo.length === 1 && geo[0] === home) return "";
+  return '<span class="place-tag" title="About ' + esc(geo.map(countryName).join(" and ")) + '">' + geo.map(flagOf).join("") + " " + esc(countryName(geo[0])) + (geo.length > 1 ? " +1" : "") + "</span>";
+}
+
+// "LIVE:" / "Live updates:" become a pill instead of headline text.
+const LIVE_RE = /^\s*(live(\s+updates?|\s+blog|\s+coverage)?|as it happened)\s*[:|\-–—]\s*/i;
+const isLive = (title) => LIVE_RE.test(title) || /\blive updates?\b|\blive blog\b/i.test(title);
+const liveTag = '<span class="live-tag" title="Live coverage, updated as it happens">LIVE</span>';
+
+// Figures stand out when skimming: money, percentages, large counts, death tolls.
+const NUM_RE = /(?:[$€£¥₹]\s?\d[\d,.]*(?:\s?(?:trillion|billion|million|bn|mn|tn|m|k)\b)?|\b\d[\d,.]*\s?(?:%|percent\b|per cent\b)|\b\d[\d,.]*\s(?:trillion|billion|million)\b(?:\s(?:dollars|euros|pounds|barrels|people|users))?|\b\d[\d,]*\s(?:dead|killed|people|deaths|injured|wounded|soldiers|civilians|homes|jobs|migrants|children|hostages|prisoners|missiles|drones)\b)/gi;
+function titleHTML(item, live) {
+  let t = live ? item.title.replace(LIVE_RE, "") || item.title : item.title;
+  return esc(t).replace(NUM_RE, (m) => '<span class="hnum">' + m + "</span>");
+}
+
+// A picture for big stories: the feed's own, a YouTube video's thumbnail, or another report's.
+const ytThumb = (i) => (i.id.startsWith("yt-") ? "https://i.ytimg.com/vi/" + i.id.slice(3) + "/mqdefault.jpg" : "");
+function storyImage(item, related) {
+  for (const i of [item, ...related]) { const u = i.image || ytThumb(i); if (u) return u; }
+  return "";
+}
+const imgHTML = (u) => u ? '<img class="thumb" src="' + esc(u) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">' : "";
+
+// Market moves next to business headlines (markets.json, rebuilt with the feed).
+function setMarkets(quotes) {
+  state.markets = quotes.map((q) => { try { return { ...q, re: new RegExp(q.match, "i") }; } catch { return null; } }).filter(Boolean);
+}
+const PRICE_FMT = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
+function marketTag(item) {
+  if (!state.markets.length || item.lang === "ar") return "";
+  const topic = topicOf(item);
+  if (topic !== "biz" && topic !== "tech" && item.category !== "biz") return "";
+  const title = cleanHeadline(item.title);
+  const q = state.markets.find((m) => m.re.test(title));
+  if (!q) return "";
+  const up = q.change_pct >= 0;
+  const pct = (up ? "+" : "−") + Math.abs(q.change_pct).toFixed(2) + "%";
+  return '<span class="mkt ' + (up ? "up" : "down") + '" title="' + esc(q.label + " " + PRICE_FMT.format(q.price) + (q.currency ? " " + q.currency : "") + ", " + pct + " on the day · as of " + fullTime(q.time)) + '">' +
+    esc(q.label) + " " + (up ? "▲" : "▼") + " " + pct + "</span>";
+}
+
+// Names in a story to filter by ("Adani", "Bank of Japan"): its two best-ranked names.
+function topicChips(item, related) {
+  if (item.lang === "ar") return "";
+  // Names at least two of the story's outlets use, so one outlet's aside doesn't become a chip.
+  const names = storyTerms(item, related).filter((u) => u.name && u.key.length > 2 && u.srcs.size >= 2).slice(0, 2);
+  return names.map((u) => '<button class="kw-chip sm" data-kw="' + esc(u.text) + '" title="Show every headline that mentions ' + esc(u.text) + '">' + esc(u.text) + "</button>").join("");
+}
+
+// Ongoing stories: earlier reports that share at least two of this story's key names, but aren't the same
+// event (they'd have been grouped with it), newest first. An index from name to headlines keeps it quick.
+let unitIndex = { items: null, map: new Map() };
+function unitsIndex() {
+  if (unitIndex.items === state.items) return unitIndex.map;
+  const map = new Map();
+  for (const it of state.items) {
+    if (it.lang === "ar" || it.social) continue;
+    for (const k of new Set(headlineUnits(it.title).map((u) => u.key))) { let l = map.get(k); if (!l) map.set(k, (l = [])); l.push(it); }
+  }
+  threadCache.clear();
+  unitIndex = { items: state.items, map };
+  return map;
+}
+const threadCache = new Map();
+function threadFor(item, related) {
+  if (item.lang === "ar") return [];
+  const index = unitsIndex();
+  const key = item.id + "|" + related.length;
+  if (threadCache.has(key)) return threadCache.get(key);
+  const keys = storyTerms(item, related).filter((u) => u.name).slice(0, 4).map((u) => u.key);
+  const own = new Set([item, ...related].map((i) => i.id));
+  const mine = new Set(cachedTokens(item.title));
+  const hits = new Map();
+  for (const k of keys) for (const it of index.get(k) || []) if (!own.has(it.id) && !hiddenSource(it.source)) hits.set(it, (hits.get(it) || 0) + 1);
+  const cands = [...hits].filter(([it, n]) => {
+    if (n < 2) return false;
+    const toks = cachedTokens(it.title);
+    const shared = toks.filter((t) => mine.has(t)).length;
+    return !(shared >= 3 || (shared >= 2 && shared / (toks.length + mine.size - shared) >= 0.34)); // same event
+  }).map(([it]) => it).sort((a, b) => Date.parse(b.published) - Date.parse(a.published)).slice(0, 60);
+  const out = clusterItems(cands).map((c) => ({ lead: [c.item, ...c.related].find(established) || c.item, n: 1 + c.related.length })).slice(0, 6);
+  if (threadCache.size > 3000) threadCache.clear();
+  threadCache.set(key, out);
+  return out;
+}
+const DAY_FMT = new Intl.DateTimeFormat([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+function threadHTML(thread) {
+  if (!thread.length) return "";
+  return '<div class="thread"><div class="thread-h">🧵 More on this story</div>' + thread.map((t) =>
+    '<div class="r"><span class="ago" title="' + esc(fullTime(t.lead.published)) + '">' + DAY_FMT.format(new Date(t.lead.published)) + "</span>" + srcHTML(t.lead, "button") +
+    ' <a dir="auto" href="' + esc(t.lead.url) + '" target="_blank" rel="noopener" data-id="' + t.lead.id + '">' + esc(t.lead.title) + "</a>" + (t.n > 1 ? ' <span class="cov-n">+' + (t.n - 1) + "</span>" : "") + "</div>").join("") + "</div>";
+}
+
+// Other outlets' headlines for the same story, one per country first, so different angles come first.
+function compareHTML(item, related) {
+  const firstOf = new Set([OUTLET_COUNTRY.get(item.source)]);
+  const front = [], back = [];
+  for (const r of related) {
+    const cc = OUTLET_COUNTRY.get(r.source);
+    if (cc && !firstOf.has(cc)) { firstOf.add(cc); front.push(r); } else back.push(r);
+  }
+  const outlets = new Set([item, ...related].map((i) => i.source)).size;
+  const countries = new Set([item, ...related].map((i) => OUTLET_COUNTRY.get(i.source)).filter(Boolean)).size;
+  return '<div class="related"><div class="thread-h">How ' + outlets + " outlets" + (countries > 1 ? " in " + countries + " countries" : "") + " headlined it</div>" +
+    [...front, ...back].map((r) =>
+      '<div class="r">' + srcHTML(r, "button") + ' <span class="ago" data-t="' + r.published + '">' + timeAgo(r.published) + '</span><a dir="auto" href="' + esc(r.url) + '" target="_blank" rel="noopener" data-id="' + r.id + '">' + mediaIcon(r) + esc(r.title) + "</a></div>").join("") + "</div>";
+}
+
+// Fast-growing stories that aren't Breaking yet: 3+ reports, at least 3 in the last hour.
+function developing(item, related) {
+  if (related.length < 2) return false;
+  const hourAgo = Date.now() - 3600e3;
+  return [item, ...related].filter((i) => Date.parse(i.published) >= hourAgo).length >= 3;
+}
+
+const RISING_SKIP = new Set("south north east west central new united national global international world president minister government former state city breaking live update watch video opinion analysis exclusive".split(" "));
+// Words rising fastest: used in the last hour far more than in the five hours before.
+function risingTerms(n) {
+  const now = Date.now();
+  const recent = new Map(), before = new Map(), text = new Map();
+  for (const i of state.items) {
+    const age = now - Date.parse(i.published);
+    if (age >= 6 * 3600e3 || i.lang === "ar" || hiddenSource(i.source)) continue;
+    const m = age < 3600e3 ? recent : before;
+    for (const u of new Set(headlineUnits(i.title).filter((u) => u.name).map((u) => u.key))) m.set(u, (m.get(u) || 0) + 1);
+    for (const u of headlineUnits(i.title)) if (u.name && !text.has(u.key)) text.set(u.key, u.text);
+  }
+  const out = [];
+  for (const [k, c] of recent) {
+    if (c < 3 || RISING_SKIP.has(k)) continue;
+    const rate = c / ((before.get(k) || 0) / 5 + 1);
+    if (rate >= 1.8) out.push({ key: k, text: text.get(k) || k, c, rate });
+  }
+  // A two-word name hides its own words ("South Korea" over "Korea").
+  out.sort((a, b) => b.rate * Math.log(b.c + 1) - a.rate * Math.log(a.c + 1));
+  const chosen = [];
+  for (const t of out) {
+    if (chosen.some((c) => c.key.includes(t.key) || t.key.includes(c.key))) continue;
+    chosen.push(t);
+    if (chosen.length >= n) break;
+  }
+  return chosen;
+}
+function renderTrendbar() {
+  const el = $("trendbar");
+  const terms = state.items.length ? risingTerms(8) : [];
+  el.hidden = !terms.length;
+  if (!terms.length) return;
+  const q = state.query.trim().toLowerCase();
+  el.innerHTML = '<span class="tb-lab" title="Names used far more in the last hour than in the five before">Rising</span>' + terms.map((t) =>
+    '<button class="kw-chip' + (q === t.text.toLowerCase() ? " on" : "") + '" data-kw="' + esc(t.text) + '" title="' + t.c + ' headlines in the last hour">' + esc(t.text) + ' <span class="n">↑' + t.c + "</span></button>").join("");
 }
 
 function rowHTML({ item, related }, idx) {
@@ -741,21 +1025,36 @@ function rowHTML({ item, related }, idx) {
   const breaking = state.breakingIds.has(item.id) || related.some((r) => state.breakingIds.has(r.id));
   if (breaking) cls.push("brk");
   const open = state.expanded.has(item.id);
-  if (state.density === "compact") return compactRowHTML(item, related, idx, cls, breaking, open);
+  const topic = topicOf(item);
+  const live = isLive(item.title);
+  if (state.density === "compact") return compactRowHTML(item, related, idx, cls, breaking, open, topic, live);
+  const cov = coverage(item, related);
+  const size = sizeClass(cov.weighted);
+  if (size) cls.push(size);
+  const img = size ? storyImage(item, related) : "";
+  if (img) cls.push("has-img");
   if (state.actsOpen === item.id || state.editTerms === item.id) cls.push("acts-open"); // ✎ open: keep it showing
   // Two short lines: the headline, then "source · +N reports". The rest (exact time, 👍/👎, copies,
   // search links) sits in .acts, shown on hover on a computer or after tapping ⋯ on a phone.
   // In the time-ordered views, "Last hour / Earlier today…" dividers replace the per-row age; Near me's
   // sections have no dividers, so its rows keep a short age.
-  let h = '<article class="' + cls.join(" ") + '" id="row-' + idx + '">';
+  let h = '<article class="' + cls.join(" ") + '" id="row-' + idx + '"' + (topic ? ' data-topic="' + topic + '"' : "") + ">";
+  if (img) h += '<a class="thumb-link" href="' + esc(item.url) + '" target="_blank" rel="noopener" data-id="' + item.id + '" tabindex="-1" aria-hidden="true">' + imgHTML(img) + "</a>";
   // dir="auto": Arabic headlines read right to left. The summary shows on hover (tap ⋯ on a phone).
-  h += '<a class="title" dir="auto" href="' + esc(item.url) + '" target="_blank" rel="noopener" data-id="' + item.id + '"' + (item.summary ? ' title="' + esc(item.summary) + '"' : "") + ">" + mediaIcon(item) + esc(item.title) + "</a>";
-  h += '<div class="meta">' + (breaking ? '<span class="brk-tag">Breaking</span>' : "") + srcHTML(item, "button");
+  h += '<a class="title" dir="auto" href="' + esc(item.url) + '" target="_blank" rel="noopener" data-id="' + item.id + '"' + (item.summary ? ' title="' + esc(item.summary) + '"' : "") + ">" + (live ? liveTag + " " : "") + mediaIcon(item) + titleHTML(item, live) + "</a>";
+  // Big stories get a line of what happened, from the first report that has one.
+  const lede = size && !open ? (item.summary ? item : related.find((r) => r.summary)) : null;
+  if (lede) h += '<div class="lede" dir="auto">' + esc(lede.summary) + "</div>";
+  const thread = open || size ? threadFor(item, related) : [];
+  h += '<div class="meta">' + (breaking ? '<span class="brk-tag">Breaking</span>' : developing(item, related) ? '<span class="dev-tag" title="3 or more reports in the last hour">Developing</span>' : "") + srcHTML(item, "button");
   if (state.cat === "near") h += '<span class="age" data-t="' + item.published + '" title="' + esc(fullTime(item.published)) + '">' + timeAgo(item.published) + "</span>";
-  if (related.length || item.summary) {
-    const label = related.length ? (open ? "Hide " : "+") + related.length + " report" + (related.length > 1 ? "s" : "") : open ? "Less" : "More";
-    h += '<button class="more" data-toggle="' + item.id + '" aria-expanded="' + open + '">' + label + "</button>";
+  h += placeTag(item, related);
+  if (related.length || item.summary || thread.length) {
+    const label = related.length ? (open ? "Hide " : "+") + related.length + " report" + (related.length > 1 ? "s" : "") : open ? "Less" : thread.length ? "🧵 More on this" : "More";
+    h += '<button class="more" data-toggle="' + item.id + '" aria-expanded="' + open + '">' + label + (related.length ? coverageFlags([item, ...related]) : "") + "</button>";
   }
+  h += marketTag(item);
+  if (related.length >= 2) h += topicChips(item, related);
   h += '<button class="dots" data-acts="' + item.id + '" aria-expanded="' + (state.actsOpen === item.id) + '" aria-label="More actions" title="Time, 👍 / 👎, search links">⋯</button>';
   h += '<span class="acts"><span class="when" data-t="' + item.published + '" data-clock title="' + esc(fullTime(item.published)) + '">' + timeAgo(item.published) + " · " + hhmm(item.published) + "</span>" +
     rateHTML(item.source) + syndHTML(item) + (state.links ? videoLinks(item, related) : "") +
@@ -763,21 +1062,19 @@ function rowHTML({ item, related }, idx) {
   h += "</div>";
   if (open) {
     if (item.summary) h += '<div class="summary">' + esc(item.summary) + "</div>";
-    if (related.length) {
-      h += '<div class="related">' + related.map((r) =>
-        '<div class="r">' + srcHTML(r, "button") + ' <span class="ago" data-t="' + r.published + '">' + timeAgo(r.published) + '</span><a dir="auto" href="' + esc(r.url) + '" target="_blank" rel="noopener" data-id="' + r.id + '">' + mediaIcon(r) + esc(r.title) + "</a></div>").join("") + "</div>";
-    }
+    if (related.length) h += compareHTML(item, related);
+    h += threadHTML(threadFor(item, related));
   }
   return h + "</article>";
 }
 
 // Compact: one line per story (time · source · headline · "+N"); details open underneath.
-function compactRowHTML(item, related, idx, cls, breaking, open) {
-  let h = '<article class="' + cls.join(" ") + ' c" id="row-' + idx + '">';
+function compactRowHTML(item, related, idx, cls, breaking, open, topic, live) {
+  let h = '<article class="' + cls.join(" ") + ' c" id="row-' + idx + '"' + (topic ? ' data-topic="' + topic + '"' : "") + ">";
   h += '<span class="c-time" title="' + esc(fullTime(item.published)) + " (" + timeAgo(item.published) + ' ago)">' + hhmm(item.published) + "</span>";
   h += '<span class="c-src">' + srcHTML(item, "button") + "</span>";
   h += '<a class="title" dir="auto" href="' + esc(item.url) + '" target="_blank" rel="noopener" data-id="' + item.id + '" title="' + esc(item.title) + '">' +
-    (breaking ? '<span class="brk-tag">Breaking</span> ' : "") + mediaIcon(item) + esc(item.title) + "</a>";
+    (breaking ? '<span class="brk-tag">Breaking</span> ' : "") + (live ? liveTag + " " : "") + mediaIcon(item) + titleHTML(item, live) + "</a>";
   { // always there: details hold 👍/👎 too
     const label = related.length ? "+" + related.length : open ? "−" : "…";
     const tip = related.length ? related.length + " more report" + (related.length > 1 ? "s" : "") : "Details, 👍 / 👎";
@@ -788,10 +1085,8 @@ function compactRowHTML(item, related, idx, cls, breaking, open) {
     h += '<div class="meta">' + srcHTML(item, "button") + rateHTML(item.source) + '<span class="when" data-t="' + item.published + '">' + timeAgo(item.published) + "</span>" + syndHTML(item) + "</div>";
     if (item.summary) h += '<div class="summary">' + esc(item.summary) + "</div>";
     if (state.links) h += '<div class="actions">' + videoLinks(item, related) + "</div>";
-    if (related.length) {
-      h += '<div class="related">' + related.map((r) =>
-        '<div class="r">' + srcHTML(r, "button") + ' <span class="ago" data-t="' + r.published + '">' + timeAgo(r.published) + '</span><a dir="auto" href="' + esc(r.url) + '" target="_blank" rel="noopener" data-id="' + r.id + '">' + mediaIcon(r) + esc(r.title) + "</a></div>").join("") + "</div>";
-    }
+    if (related.length) h += compareHTML(item, related);
+    h += threadHTML(threadFor(item, related));
     h += "</div>";
   }
   return h + "</article>";
@@ -1025,7 +1320,8 @@ function renderCatCounts() {
     if (Date.parse(i.published) < since || hiddenSource(i.source) || !langOk(i)) continue;
     if (state.country && ringOf(i.geo) === 0) counts.near = (counts.near || 0) + 1; // your country's count
     if (i.category === "local") continue;
-    counts[i.category] = (counts[i.category] || 0) + 1;
+    if (soft(i)) counts.culture = (counts.culture || 0) + 1;
+    if (!(i.category === "top" && soft(i))) counts[i.category] = (counts[i.category] || 0) + 1;
     if (i.media === "video") counts.video = (counts.video || 0) + 1;
   }
   document.querySelectorAll("#cats button").forEach((b) => {
@@ -1055,6 +1351,8 @@ function renderButtons() {
   press("btn-help", state.panel === "help");
   document.querySelectorAll("#density button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.v === state.density));
   $("feed").classList.toggle("compact", state.density === "compact");
+  $("btn-density").setAttribute("aria-pressed", state.density === "compact");
+  $("btn-density").textContent = state.density === "compact" ? "☰" : "≡";
   document.querySelectorAll("#view button").forEach((b) => b.setAttribute("aria-pressed", (b.dataset.v === "grouped") === state.cluster));
   $("interval").value = String(state.interval);
   $("interval").disabled = !state.auto;
@@ -1080,14 +1378,15 @@ function renderPanel() {
 }
 
 function helpHTML() {
-  const rows = [["j / k", "Next / previous headline"], ["o / enter", "Open the selected headline"], ["space", "Show / hide more reports"], ["/", "Search"], ["esc", "Clear search, close a panel"], ["x", "↺ Reset the view"], ["r", "Refresh now"], ["n", "Show new headlines"], ["b", "Jump to the top breaking story"], ["a", "Breaking-news alerts on / off"], ["c", "Grouped / all posts"], ["d", "Comfortable / compact"], ["v", "Search links on / off"], ["h", "Trends"], ["s", "Sources"], ["?", "This help"]];
+  const rows = [["j / k", "Next / previous headline"], ["o / enter", "Open the selected headline"], ["space / t", "Show / hide more reports, how each outlet headlined it, and earlier in the story"], ["m", "Hide the selected headline's outlet (👎)"], ["l", "👍 the selected headline's outlet"], ["[ / ]", "Previous / next tab"], ["g", "Back to the top"], ["/", "Search"], ["esc", "Clear search, close a panel"], ["x", "↺ Reset the view"], ["r", "Refresh now"], ["n", "Show new headlines"], ["b", "Jump to the top breaking story"], ["a", "Breaking-news alerts on / off"], ["c", "Grouped / all posts"], ["d", "Comfortable / compact"], ["v", "Search links on / off"], ["h", "Trends"], ["s", "Sources"], ["?", "This help"]];
   return '<div class="panel-grid"><div><h2>Keyboard shortcuts</h2>' + rows.map(([k, d]) => '<div class="help-row"><kbd>' + k + "</kbd><span>" + d + "</span></div>").join("") + "</div>" +
     "<div><h2>How it works</h2><p>Headlines come from about 130 public sources (news sites' RSS feeds, YouTube channels, public Telegram channels and Bluesky accounts) plus Google News searches for nearly 50 countries. A GitHub Action collects them every ~5 minutes.</p>" +
     "<p><b>📍 Near me</b> starts with your country (from your device's time zone; change it with the 📍 menu), then its neighbourhood, its region and the rest of the world, each newest first. Countries come from the places named in each headline, or the outlet's home country.</p>" +
     "<p>When several outlets run the same wire story word for word, only the earliest is shown, marked <b>via Reuters</b> (or AP…) and <b>+N copies</b>. <b>Grouped</b> puts different reports of the same story together. A story is marked <b>Breaking</b> when " + BREAK_MIN_SOURCES + " or more different sources report it within " + BREAK_WINDOW_H + " hours and the latest report is under " + BREAK_FRESH_MIN + " minutes old.</p>" +
     "<p>Each headline shows its source and how many reports it has. Hover over it (or tap <b>⋯</b> on a phone) for the exact time, 👍 / 👎 and search links. Layout, time range, alerts, Trends and Sources are under <b>⚙ View</b>.</p>" +
     "<p><b>👍</b> a source to make its reports lead their stories; <b>👎</b> one to hide it. Ratings stay in this browser only (no account). Manage them under Sources.</p>" +
-    "<p>Markers next to a source: <b>WIRE</b> a news agency; <b>?</b> a lesser-known outlet found through Google News (counts less towards Top stories and Breaking); <b>TG</b> / <b>BSKY</b> social posts, unverified; 🔒 usually needs a subscription. Click a source's name to show only that source.</p>" +
+    "<p><b>Reading the list:</b> bigger headlines are covered by more outlets, and the biggest get a picture and a line of what happened. The coloured strip on the left is the topic: <span class=\"tk\" data-topic=\"conflict\">conflict</span> <span class=\"tk\" data-topic=\"politics\">politics</span> <span class=\"tk\" data-topic=\"biz\">business</span> <span class=\"tk\" data-topic=\"tech\">tech</span> <span class=\"tk\" data-topic=\"science\">science &amp; health</span> <span class=\"tk\" data-topic=\"disaster\">disasters</span> <span class=\"tk\" data-topic=\"sport\">sport</span> <span class=\"tk\" data-topic=\"culture\">culture</span>. The flags next to <b>+N reports</b> show where the covering outlets are based; a 📍 flag and name show where the story happens. <b>Developing</b> means 3 or more reports in the last hour. <b>Rising</b> names are used far more in the last hour than before. Business headlines show the day's move of the market they mention. Sport and celebrity news is under <b>⚽ Sports &amp; culture</b>, and only stays in Top when 6 or more outlets cover it.</p>" +
+    "<p>Markers next to a source: <b>WIRE</b> a news agency; <b>?</b> a lesser-known outlet found through Google News (counts less towards Top stories and Breaking); <b>TG</b> / <b>BSKY</b> social posts, unverified (shown in OSINT; elsewhere hover over the name); 🔒 usually needs a subscription. Click a source's name to show only that source.</p>" +
     "<p>Under <b>⚙ View</b>: headlines in English, العربية or both; text size; and <b>📲 Install app</b> to add the site to your home screen. <b>🔔 Alerts</b> notify you while the page is open. For alerts with the page closed, on any phone or computer (iPhone included), use <b>📣 Phone alerts</b>: install the free <a href=\"https://ntfy.sh\" target=\"_blank\" rel=\"noopener\">ntfy</a> app and subscribe to <b>news-sala-company-breaking</b>, or open that page in a browser and allow notifications. No account needed; each breaking story is sent once.</p>" +
     "<p><b>↺ Reset</b> clears the search and filters, closes everything and goes back to the default view. Your location, ratings, theme, alerts and sound stay as they are.</p></div></div>";
 }
@@ -1381,6 +1680,7 @@ function applyTheme(th) {
 
 $("btn-fetch").onclick = () => load(true);
 $("btn-reset").onclick = reset;
+$("btn-density").onclick = () => setDensity(state.density === "compact" ? "comfortable" : "compact");
 $("btn-theme").onclick = () => applyTheme(THEMES[(THEMES.indexOf(state.theme) + 1) % THEMES.length]);
 $("btn-auto").onclick = () => { state.auto = !state.auto; store.set("auto", state.auto); renderButtons(); schedule(); };
 $("interval").onchange = (e) => { state.interval = +e.target.value; store.set("interval", state.interval); schedule(); };
@@ -1444,10 +1744,17 @@ document.addEventListener("click", (e) => {
   else if (cat) { state.cat = cat.dataset.cat; store.set("cat", state.cat); state.sel = -1; renderCats(); render(); nearNeeded(); }
   else if (t.id === "clear-src") { state.source = null; renderCats(); render(); }
   else if (src) { state.source = src.dataset.src; state.sel = -1; renderCats(); render(); window.scrollTo({ top: 0 }); }
-  else if (t.dataset.toggle) toggleExpand(t.dataset.toggle);
+  else if (t.closest("[data-toggle]")) toggleExpand(t.closest("[data-toggle]").dataset.toggle);
   else if (t.closest("[data-top-toggle]")) { state.topHidden = !state.topHidden; store.set("top-hidden", state.topHidden); renderTop(); }
-  else if (t.closest("[data-kw]")) { const kw = t.closest("[data-kw]").dataset.kw; $("search").value = kw; state.query = kw; render(); }
-  else if (t.dataset.id) { markRead(t.dataset.id); const row = t.closest(".row"); if (row && t.classList.contains("title")) row.classList.add("read"); }
+  else if (t.closest("[data-kw]")) {
+    const kw = t.closest("[data-kw]").dataset.kw;
+    const same = state.query.trim().toLowerCase() === kw.toLowerCase(); // clicking the active chip clears it
+    $("search").value = state.query = same ? "" : kw;
+    state.sel = -1;
+    render();
+    if (!same) window.scrollTo({ top: 0 });
+  }
+  else if (t.closest("[data-id]")) { const a = t.closest("[data-id]"); markRead(a.dataset.id); const row = a.closest(".row"); if (row && a.matches(".title, .thumb-link")) row.classList.add("read"); }
 });
 
 document.addEventListener("keydown", (e) => {
@@ -1480,6 +1787,16 @@ document.addEventListener("keydown", (e) => {
     case "h": togglePanel("heat"); break;
     case "s": togglePanel("sources"); break;
     case "?": togglePanel("help"); break;
+    case "m": if (cur) rate(cur.item.source, -1); break; // hide this outlet (undo under Sources)
+    case "l": if (cur) rate(cur.item.source, 1); break; // 👍 this outlet
+    case "t": if (cur) { toggleExpand(cur.item.id); select(state.sel); } break; // reports, angles and timeline
+    case "g": state.sel = -1; window.scrollTo({ top: 0 }); render(); break;
+    case "[": case "]": {
+      const i = CATS.findIndex(([k]) => k === state.cat), n = CATS.length;
+      state.cat = CATS[(i + (e.key === "]" ? 1 : n - 1)) % n][0];
+      store.set("cat", state.cat); state.sel = -1; renderCats(); render(); nearNeeded(); window.scrollTo({ top: 0 });
+      break;
+    }
     default: return;
   }
   e.preventDefault();
@@ -1487,7 +1804,9 @@ document.addEventListener("keydown", (e) => {
 
 window.addEventListener("scroll", () => { if (window.scrollY < 60 && state.sel < 0 && state.pending) applyPending(); }, { passive: true });
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) return;
+  if (document.hidden) { hiddenAt = Date.now(); saveSeen(); return; }
+  // Back after a while: "new since your last visit" moves to when you left.
+  if (hiddenAt && Date.now() - hiddenAt > 10 * 60e3) { visitMark = hiddenAt; render(); }
   document.title = "The World Now · news.sala.company";
   if (state.auto) { load(false); }
 });
