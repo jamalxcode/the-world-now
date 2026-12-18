@@ -431,3 +431,10 @@ select.chip { padding-right: 4px; }
 /* "+12 more from …": one outlet's extra headlines in the same hour. */
 .fold { display: block; width: 100%; text-align: left; margin: 0; padding: 6px 14px; border: 0; border-bottom: 1px solid var(--grid); background: none; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
 .fold:hover { color: var(--ink-2); text-decoration: underline; }
+
+/* Touch screens: ⋯ sits at the right end of the meta line's first row instead of wrapping onto a line of
+   its own when the source, tags and chips fill the width. */
+@media (hover: none) {
+  .row:not(.c) > .meta { position: relative; padding-right: 30px; }
+  .row:not(.c) > .meta > .dots { position: absolute; top: 0; right: -6px; margin: 0; min-height: 22px; }
+}
