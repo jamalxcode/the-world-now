@@ -99,7 +99,7 @@ func breakingNow(items []Item, established map[string]bool, prev *BreakingOut, w
 		toks[i] = groupTokens(it.Title)
 	}
 	used := make([]bool, len(recent))
-	var out []BreakingStory
+	out := []BreakingStory{} // "stories": [] when nothing is breaking (sw.js reads it), never null
 	for a := range recent {
 		if used[a] {
 			continue
