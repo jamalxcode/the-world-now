@@ -18,6 +18,17 @@
     "The Express Tribune", "Geo News", "The Hindu", "Hindustan Times", "The Times of India", "NDTV", "India Today", "South China Morning Post", "Nikkei Asia", "The Japan Times", "Kyodo News", "Yonhap News Agency",
     "The Straits Times", "CNA", "ABC (Australia)", "The Sydney Morning Herald", "The Globe and Mail", "CBC", "Toronto Star", "Kyiv Independent", "Ukrainska Pravda", "Meduza", "The Moscow Times",
     "Radio Free Europe/Radio Liberty", "Voice of America", "Xinhua", "TASS", "RT", "Sputnik", "The Economist", "The Atlantic", "Foreign Policy", "Defense News", "Breaking Defense", "Military Times"],
+  "_aliases_note": "Other names an outlet goes by, mapped to the one name used for it (counts once for Breaking and Top; 👍 / 👎 and the source filter catch all of it).",
+  "outlet_aliases": {
+    "The New York Times": "NYT", "AP News": "AP", "Associated Press": "AP", "AFP.com": "AFP", "Agence France-Presse": "AFP",
+    "Bloomberg.com": "Bloomberg", "BBC News": "BBC", "Al Jazeera English": "Al Jazeera", "DW News": "DW", "DW.com": "DW", "Deutsche Welle": "DW",
+    "Euronews.com": "Euronews", "The Washington Post": "Washington Post", "Los Angeles Times": "LA Times", "Guardian": "The Guardian",
+    "The Telegraph": "Telegraph", "ABC News - Breaking News, Latest News and Videos": "ABC News", "Financial Times": "FT", "The Wall Street Journal": "WSJ",
+    "Times of Israel": "The Times of Israel", "Jerusalem Post": "The Jerusalem Post", "South China Morning Post": "SCMP", "The Japan Times": "Japan Times",
+    "The Times of India": "Times of India", "The Sydney Morning Herald": "Sydney Morning Herald", "Yonhap News Agency": "Yonhap", "Anadolu Agency": "Anadolu",
+    "The Moscow Times": "Moscow Times", "KUNA - Kuwait News Agency": "KUNA", "Kuwait News Agency": "KUNA", "Arab Times Kuwait News": "Arab Times",
+    "ABC (Australia)": "ABC Australia", "PBS": "PBS NewsHour", "Al Arabiya English": "Al Arabiya"
+  },
   "sources": [
     { "name": "Google News", "category": "top", "aggregator": true, "url": "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en" },
     { "name": "Reuters", "category": "top", "type": "bluesky", "handle": "reuters.com" },

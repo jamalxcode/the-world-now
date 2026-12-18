@@ -54,7 +54,7 @@ var groupStop = map[string]bool{}
 
 // Headlines that make a poor lead for a story: comedy, opinion, explainers, videos, questions. Same list as
 // WEAK_LEAD_RE in app.js.
-var weakLeadRE = regexp.MustCompile(`(?i)(\blate[- ]night\b|\bkimmel\b|\bcolbert\b|\bfallon\b|\bseth meyers\b|\bsnl\b|saturday night live|\bdaily show\b|\bopinion\b|\bcolumn\b|\beditorial\b|\banalysis\b|\bexplainer\b|\bpodcast\b|\bquiz\b|\breview\b|^\s*(watch|video|listen|explained|what we know|in pictures|photos?)\b|\|\s*\p{Lu}[\p{L} .]+$|\?\s*$)`)
+var weakLeadRE = regexp.MustCompile(`(?i)(\blate[- ]night\b|\bkimmel\b|\bcolbert\b|\bfallon\b|\bseth meyers\b|\bsnl\b|saturday night live|\bdaily show\b|\bopinion\b|\bcolumn\b|\beditorial\b|\banalysis\b|\bexplainer\b|\bpodcast\b|\bquiz\b|\breview\b|^\s*(watch|video|listen|explained|what (we|to|you) know|in pictures|photos?)\b|\|\s*\p{Lu}[\p{L} .]+$|\?\s*$|[.!?]\s+And,?\s|\bnewsletter\b|\bnews brief\b|\bup first\b|\brundown\b)`)
 
 func init() {
 	for _, w := range strings.Fields("about above after again against also among amid amidst around because been before being below between both could does doing down during each from further have having here into itself just more most much near only other over said says same should some such than that their them then there these they this those through under until very were what when where which while with would your will year years week weeks today first last back news live update updates latest video watch report reports breaking urgent according officials official people told") {

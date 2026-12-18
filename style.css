@@ -182,7 +182,8 @@ select.chip { padding-right: 4px; }
 .related a { text-decoration: none; }
 .related a:hover { color: var(--blue); }
 
-.media { margin-right: 6px; font-size: .95em; font-style: normal; }
+.media-tag { font-size: 11px; font-weight: 600; letter-spacing: .02em; color: var(--red); white-space: nowrap; margin-left: 2px; }
+.title .media-tag, .ts-title .media-tag, .related a .media-tag { margin-left: 4px; vertical-align: 1px; }
 
 /* ---------- compact view: one story per line ---------- */
 .feed.compact .row.c { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; padding: 5px 14px; }
@@ -297,10 +298,13 @@ select.chip { padding-right: 4px; }
 
 /* ---------- phones ---------- */
 @media (max-width: 700px) {
-  .wrap { padding-top: 14px; }
+  .wrap { padding-top: 10px; }
   .top { gap: 8px 12px; }
   .top .btn { margin-left: auto; }
-  .fresh { order: 3; flex-basis: 100%; }
+  .fresh { order: 3; flex-basis: 100%; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fresh .clock { display: none; } /* phones show the time already */
+  .top { margin-bottom: 8px; }
+  .cats.more-right { -webkit-mask-image: linear-gradient(to right, #000 82%, transparent); mask-image: linear-gradient(to right, #000 82%, transparent); }
   .controls.sub .count { display: none; }
   .toolbar { position: static; margin: 0 0 6px; padding: 0; }
   .mainbar { flex-wrap: wrap; }

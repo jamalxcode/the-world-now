@@ -63,14 +63,26 @@ type Config struct {
 	// Well-known outlets that reach us through aggregators (Google News): they count as established for
 	// Breaking, like our own sources. Published in the feed as "known" so the page uses the same list.
 	KnownOutlets []string `json:"known_outlets"`
-	Sources      []Source `json:"sources"`
+	// OutletAliases: other names an outlet goes by ("The New York Times", "AP News"), mapped to the one used
+	// here, so it counts once for Breaking and Top, and 👍 / 👎 and the source filter catch all of it.
+	OutletAliases map[string]string `json:"outlet_aliases"`
+	Sources       []Source          `json:"sources"`
 }
 
 // Set once in main from the config; used while fetching and carrying forward.
 var (
 	blockedOutlets = map[string]bool{}
 	minTitleWords  int
+	outletAliases  = map[string]string{}
 )
+
+// canonOutlet gives an outlet's one name (outlet_aliases in sources.json).
+func canonOutlet(name string) string {
+	if c, ok := outletAliases[name]; ok {
+		return c
+	}
+	return name
+}
 
 // Paid posts that sites label in their own feed categories.
 var sponsoredCatRE = regexp.MustCompile(`(?i)\b(sponsored|sponsor content|partner(ed)? content|paid (post|content|partnership)|advertorial|promoted|brand(ed)? content|brandvoice|press releases?)\b`)
@@ -194,6 +206,9 @@ func main() {
 		blockedOutlets[strings.ToLower(o)] = true
 	}
 	minTitleWords = cfg.MinTitleWords
+	for k, v := range cfg.OutletAliases {
+		outletAliases[k] = v
+	}
 	for _, src := range cfg.Sources {
 		if src.Strict {
 			strictSources[src.Name] = true
@@ -418,6 +433,12 @@ func carryForward(prev *Output, cutoff time.Time, exclude []*regexp.Regexp, seen
 		if c := cleanOutlet(it.Source); c != "" { // names carried from builds before cleanOutlet
 			it.Source = c
 		}
+		it.Source = canonOutlet(it.Source)
+		if it.Social && utf8.RuneCountInString(it.Title) > maxPostTitle { // posts carried from before the length limit
+			var rest string
+			it.Title, rest = cutTitle(it.Title, "")
+			it.Summary = truncate(strings.TrimSpace(rest+" "+it.Summary), 280)
+		}
 		if strings.HasPrefix(strings.ToLower(it.Summary), strings.ToLower(it.Title)) {
 			it.Summary = ""
 		}
@@ -514,6 +535,7 @@ func fetchSource(client *http.Client, src Source, cutoff, now time.Time, limit i
 				continue
 			}
 		}
+		name = canonOutlet(name)
 		// Google News "summaries" are just the headline and the outlet's name again.
 		if strings.EqualFold(e.summary, e.title) || (src.Aggregator && strings.HasPrefix(strings.ToLower(e.summary), strings.ToLower(e.title))) {
 			e.summary = ""
@@ -621,22 +643,36 @@ func splitPost(text string) (title, summary string) {
 	if utf8.RuneCountInString(title) < 25 && rest != "" {
 		title, rest = title+" "+rest, ""
 	}
-	if utf8.RuneCountInString(title) > 220 {
-		r := []rune(title)
-		cut := 220
-		for i := 80; i < 220; i++ {
-			if (r[i] == '.' || r[i] == '!' || r[i] == '?') && i+1 < len(r) && r[i+1] == ' ' {
-				cut = i + 1
-				break
-			}
-		}
-		rest = strings.TrimSpace(string(r[cut:]) + " " + rest)
-		title = strings.TrimSpace(string(r[:cut]))
-		if cut == 220 {
-			title += "…"
-		}
+	if utf8.RuneCountInString(title) > maxPostTitle {
+		title, rest = cutTitle(title, rest)
 	}
 	return title, truncate(strings.TrimSpace(rest), 280)
+}
+
+// A headline from a post is at most this long: past it, it ends at the last full sentence that fits, or at a
+// word with "…"; the rest goes to the summary.
+const maxPostTitle = 110
+
+// Words that end in a full stop without ending the sentence ("a devastating Nov. 2 attack").
+var abbrevRE = regexp.MustCompile(`(?i)(^|[\s(])(jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|mr|mrs|ms|dr|st|gen|sen|rep|gov|lt|col|sgt|capt|prof|jr|sr|inc|corp|co|ltd|no|vs|u\.s|u\.k|u\.n|e\.u|d\.c|[a-z])\.$`)
+
+func cutTitle(title, rest string) (string, string) {
+	r := []rune(title)
+	cut := -1
+	for i := 40; i < maxPostTitle && i < len(r)-1; i++ {
+		if (r[i] == '.' || r[i] == '!' || r[i] == '?') && r[i+1] == ' ' && !abbrevRE.MatchString(string(r[:i+1])) {
+			cut = i + 1
+		}
+	}
+	more := ""
+	if cut < 0 { // no sentence ends in time: cut at a word
+		cut = maxPostTitle
+		for cut > 60 && r[cut] != ' ' {
+			cut--
+		}
+		more = "…"
+	}
+	return strings.TrimSpace(string(r[:cut])) + more, strings.TrimSpace(strings.TrimSpace(string(r[cut:])) + " " + rest)
 }
 
 var ytIDRE = regexp.MustCompile(`(?:v=|/shorts/|youtu\.be/)([A-Za-z0-9_-]{11})`)

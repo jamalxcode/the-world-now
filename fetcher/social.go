@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Telegram: public channels have a no-login web preview at t.me/s/<channel>.
@@ -102,8 +103,15 @@ func parseBluesky(body []byte, handle string) ([]entry, error) {
 		link := "https://bsky.app/profile/" + handle + "/post/" + rkey
 		if ext := p.Embed.External; ext != nil && strings.HasPrefix(ext.URI, "http") {
 			link = ext.URI
-			if t := cleanText(ext.Title); t != "" && (len([]rune(title)) < 30 || strings.Contains(title, "http")) {
-				title = t
+			// The link card carries the article's own headline: a real headline, where the post's text is often
+			// a sentence or two of prose ("Russia has said its forces struck…"). The post becomes the summary.
+			if t := cleanText(ext.Title); utf8.RuneCountInString(t) >= 20 && !strings.Contains(t, "http") {
+				if post := strings.TrimSpace(postURLRE.ReplaceAllString(p.Record.Text, "")); post != "" && !strings.EqualFold(strings.TrimRight(post, ". "), strings.TrimRight(t, ". ")) {
+					summary = truncate(spaceRE.ReplaceAllString(post, " "), 280)
+				} else {
+					summary = ""
+				}
+				title = tidyPostTitle(t)
 			}
 		}
 		t, _ := time.Parse(time.RFC3339, p.Record.CreatedAt)

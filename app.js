@@ -3,7 +3,7 @@
 "use strict";
 
 const CATS = [
-  ["near", "📍 Near me"], ["all", "All"], ["video", "📺 Videos"], ["top", "Top"], ["world", "World"], ["mideast", "Middle East"], ["osint", "OSINT"],
+  ["near", "📍 Near me"], ["all", "All"], ["video", "📺 Videos"], ["top", "Top"], ["big", "🔥 Biggest"], ["world", "World"], ["mideast", "Middle East"], ["osint", "OSINT"],
   ["defense", "Defense"], ["biz", "Business"], ["tech", "Tech"], ["hazard", "Hazards"], ["science", "Science"], ["culture", "⚽ Sports & culture"],
 ];
 const STOP = new Set(("about above after again against also among amid amidst around because been before being below between both could does doing down during each from further have having here into itself just more most much near only other over said says same should some such than that their them then there these they this those through under until very were what when where which while with would your will year years week weeks today first last back news live update updates latest video watch report reports breaking urgent according officials official people told january february march april june july august september october november december monday tuesday wednesday thursday friday saturday sunday".split(" ")));
@@ -258,9 +258,11 @@ async function load(manual) {
   }
 }
 
+// "▶ video" / "🔊 audio": a small tag on the source line (or after the headline in one-line layouts), so
+// headlines all start at the same edge.
 function mediaIcon(item) {
-  if (item.media === "video") return '<span class="media" role="img" aria-label="Has video" title="Has video">📺</span>';
-  if (item.media === "audio") return '<span class="media" role="img" aria-label="Has audio" title="Has audio">🔊</span>';
+  if (item.media === "video") return '<span class="media-tag" title="Has video">▶ video</span>';
+  if (item.media === "audio") return '<span class="media-tag" title="Has audio">🔊 audio</span>';
   return "";
 }
 
@@ -280,6 +282,8 @@ function tidyItems(items) {
     if (/^(breaking|just in|urgent|flash)/i.test(m[1])) i.marked = true;
     i.title = i.title.slice(m[0].length);
   }
+  // Hashtags trailing a headline ("… Make Changes #tiktok") go too.
+  for (const i of items) if (i._tidy === true && i.lang !== "ar") { i._tidy = 2; const t = i.title.replace(/(\s+#[\p{L}\p{N}_]+)+\s*$/u, ""); if (t.length >= 15) i.title = t; }
   return items;
 }
 
@@ -381,9 +385,9 @@ function clusterItems(items) {
 // A story's row shows its plainest report: a news agency's or established outlet's, not a late-night joke,
 // a column, an explainer, a video or a question. Only reports from the story's last 90 minutes are
 // considered, so the row keeps its place in time. A 👍 source still wins (preferFavourites, after this).
-const WEAK_LEAD_RE = /(\blate[- ]night\b|\bkimmel\b|\bcolbert\b|\bfallon\b|\bseth meyers\b|\bsnl\b|saturday night live|\bdaily show\b|\bopinion\b|\bcolumn\b|\beditorial\b|\banalysis\b|\bexplainer\b|\bpodcast\b|\bquiz\b|\breview\b|^\s*(watch|video|listen|explained|what we know|in pictures|photos?)\b|\|\s*\p{Lu}[\p{L} .]+$|\?\s*$)/iu;
+const WEAK_LEAD_RE = /(\blate[- ]night\b|\bkimmel\b|\bcolbert\b|\bfallon\b|\bseth meyers\b|\bsnl\b|saturday night live|\bdaily show\b|\bopinion\b|\bcolumn\b|\beditorial\b|\banalysis\b|\bexplainer\b|\bpodcast\b|\bquiz\b|\breview\b|^\s*(watch|video|listen|explained|what (we|to|you) know|in pictures|photos?)\b|\|\s*\p{Lu}[\p{L} .]+$|\?\s*$|[.!?]\s+And,?\s|\bnewsletter\b|\bnews brief\b|\bup first\b|\brundown\b)/iu;
 const LEAD_TIER = { wire: 3, est: 2.5, other: 0.5, social: 0 };
-const leadScore = (i) => LEAD_TIER[tier(i)] - (WEAK_LEAD_RE.test(i.title) || i.media === "video" ? 2 : 0);
+const leadScore = (i) => LEAD_TIER[tier(i)] - (WEAK_LEAD_RE.test(i.title) || i.media === "video" || feature(i) ? 2 : 0);
 function bestLead(all) {
   let best = all[0], bs = leadScore(best);
   for (const i of all) { const sc = leadScore(i); if (sc > bs) { best = i; bs = sc; } }
@@ -612,12 +616,13 @@ function timeBucket(iso) {
 
 function filtered() {
   const q = state.query.trim().toLowerCase();
-  const since = Date.now() - state.hours * 3600e3;
+  const since = Date.now() - (state.cat === "big" ? 24 : state.hours) * 3600e3;
   return state.items.filter((i) =>
     Date.parse(i.published) >= since &&
     !hiddenSource(i.source) && langOk(i) &&
     (state.cat === "near" ? true
       : i.category === "local" ? false
+      : state.cat === "top" || state.cat === "big" ? !feature(i) && (state.cluster || i.category === "top")
       : state.cat === "all" || (state.cat === "video" ? i.media === "video" : state.cat === "culture" ? soft(i) : i.category === state.cat)) &&
     (!state.source || i.source === state.source) &&
     (!q || i.title.toLowerCase().includes(q) || i.source.toLowerCase().includes(q) || (i.summary || "").toLowerCase().includes(q)));
@@ -626,8 +631,12 @@ function filtered() {
 function render() {
   const list = filtered();
   let view = preferFavourites(state.cluster ? chooseLeads(clusterItems(list)) : list.map((item) => ({ item, related: [] })));
-  // Top keeps sport and celebrity news only when it's huge; the rest is under ⚽ Sports & culture.
-  if (state.cat === "top") view = view.filter((s) => !soft(s.item) || coverage(s.item, s.related).outlets >= HUGE_SOFT);
+  const mark = visitMark && Date.now() - visitMark > 10 * 60e3 && Date.now() - visitMark < 48 * 3600e3 ? visitMark : 0;
+  const ranked = state.cluster && (state.cat === "top" || state.cat === "big");
+  if (ranked) {
+    view = view.filter(keepInTop);
+    view = state.cat === "big" ? biggest(view) : rankInBlocks(view, mark);
+  }
   view = capFloods(view);
   let sections = null;
   if (state.cat === "near" && state.country) {
@@ -663,6 +672,8 @@ function render() {
   const feed = $("feed");
   if (!state.view.length) {
     feed.innerHTML = '<div class="empty">' + (state.items.length ? 'Nothing matches these filters. <button class="chip reset" data-reset>↺ Reset</button>' : "No headlines yet. Press Refresh to try again.") + "</div>";
+  } else if (state.cat === "big" && state.cluster) {
+    feed.innerHTML = '<div class="tdiv"><span>Today\'s biggest</span><span class="tdiv-n">the ' + state.view.length + " most widely covered stories of the last 24 hours</span></div>" + rowsHTML(0, state.view.length);
   } else if (sections) {
     let h = "";
     for (const sec of sections) {
@@ -681,7 +692,6 @@ function render() {
       if (!buckets.length || buckets[buckets.length - 1].name !== b) buckets.push({ name: b, start: idx, end: idx + 1 });
       else buckets[buckets.length - 1].end = idx + 1;
     });
-    const mark = visitMark && Date.now() - visitMark > 10 * 60e3 && Date.now() - visitMark < 48 * 3600e3 ? visitMark : 0;
     let markAt = -1;
     if (mark) {
       markAt = state.view.findIndex((s) => Date.parse(s.newest || s.item.published) <= mark);
@@ -698,7 +708,7 @@ function render() {
       }
       const n = b.end - b.start;
       h += '<div class="tdiv"><span>' + b.name + '</span><span class="tdiv-n">' + n + " stor" + (n === 1 ? "y" : "ies") + "</span>" +
-        (big && bigW >= 3 && n > 3 ? '<span class="tdiv-big">Biggest: <button class="link" data-jump="' + big.item.id + '" dir="auto">' + esc(cleanHeadline(big.item.title)) + "</button></span>" : "") + "</div>";
+        (!ranked && big && bigW >= 3 && n > 3 ? '<span class="tdiv-big">Biggest: <button class="link" data-jump="' + big.item.id + '" dir="auto">' + esc(cleanHeadline(big.item.title)) + "</button></span>" : "") + "</div>";
       if (markAt > b.start && markAt < b.end) {
         h += rowsHTML(b.start, markAt) + visitLine(mark) + rowsHTML(markAt, b.end);
       } else {
@@ -820,7 +830,7 @@ function renderTop() {
       const flags = coverageFlags(t.sources.map((source) => ({ source })));
       return '<article class="ts-card' + (t.breaking ? " brk" : "") + '">' +
         '<div class="ts-tags">' + (t.breaking ? '<span class="brk-tag">Breaking</span>' : "") + (state.cat === "near" && t.ring < 3 ? '<span class="ts-place">' + (t.ring === 0 ? "📍 " : "") + esc(titles[t.ring]) + "</span>" : "") + "</div>" +
-        '<a class="ts-title" dir="auto" href="' + esc(t.lead.url) + '" target="_blank" rel="noopener" data-id="' + t.lead.id + '">' + mediaIcon(t.lead) + esc(t.lead.title) + "</a>" +
+        '<a class="ts-title" dir="auto" href="' + esc(t.lead.url) + '" target="_blank" rel="noopener" data-id="' + t.lead.id + '">' + esc(t.lead.title) + " " + mediaIcon(t.lead) + "</a>" +
         '<div class="ts-foot"><span title="' + esc(t.sources.join(", ")) + '">' + esc(t.lead.source) + (others.length ? " + " + others.length + " more" : "") + "</span>" + flags + ' · <span data-t="' + new Date(t.newest).toISOString() + '">' + timeAgo(new Date(t.newest).toISOString()) + "</span>" +
         '<button class="ts-all" data-jump="' + t.lead.id + '" title="Show all ' + t.reports + ' reports in the feed">' + t.reports + " reports →</button></div></article>";
     }).join("") + "</div>";
@@ -917,6 +927,61 @@ const SOFT = new Set(["sport", "culture"]);
 const soft = (item) => SOFT.has(topicOf(item));
 const HUGE_SOFT = 6; // a sport or celebrity story this widely covered stays in Top
 
+// Features, columns, newsletters and quizzes ("What to Cook", "it's 2026's last news quiz!"): never in Top
+// or Biggest, and never a story's lead. They stay in All and their sections.
+const FEATURE_URL_RE = /\/(cooking|food|recipes?|style|fashion|t-magazine|travel|wirecutter|games|crosswords?|puzzles|well|lifestyle|parenting|books|arts|movies|theater|music|television|dining|weddings|magazine|opinion|briefing|planet-money|newsletters?|podcasts?)\/|[-/](news-quiz|quiz|newsletter|news-brief|up-first)\b/i;
+const FEATURE_TITLE_RE = /\b(news quiz|quiz|what to cook|recipes?|gift guide|year in review|in 60 seconds|news brief|newsletter|morning rundown|crossword|our top [\w ]{0,30}stories of)\b/i;
+const feature = (i) => FEATURE_URL_RE.test(i.url) || FEATURE_TITLE_RE.test(i.title);
+
+// Top is the stories worth knowing about, not everything a front page posts:
+//  · a story at least two outlets report (not just two lesser-known ones), or
+//  · one outlets in 3+ countries report, from any section (a Gulf story covered from Qatar, India and the UK), or
+//  · a single report a news agency or established outlet marks BREAKING / EXCLUSIVE / URGENT, or Breaking, or
+//    from a 👍 source.
+const EXCLUSIVE_RE = /^\s*(exclusive|urgent|flash)\s*[:|–—-]/i;
+const TOP_MIN_WEIGHT = 1.3;
+function keepInTop(s) {
+  const all = [s.item, ...s.related];
+  const cov = coverage(s.item, s.related);
+  if (soft(s.item) && cov.outlets < HUGE_SOFT) return false; // sport and celebrity: ⚽ Sports & culture
+  if (all.some((i) => state.breakingIds.has(i.id))) return true;
+  if (new Set(all.map((i) => OUTLET_COUNTRY.get(i.source)).filter(Boolean)).size >= 3) return true;
+  if (!all.some((i) => i.category === "top")) return false;
+  if (cov.outlets >= 2 && cov.weighted >= TOP_MIN_WEIGHT) return true;
+  return all.some((i) => rating(i.source) > 0 || ((i.marked || EXCLUSIVE_RE.test(i.title)) && (established(i) || WIRES.has(i.source))));
+}
+
+// Within each "Last hour / 1–3 hours ago…" block of Top, the most widely covered stories come first and single
+// reports follow, newest first. Stories new since your last visit stay above the line that marks it.
+function rankInBlocks(view, mark) {
+  const key = view.map((s, n) => {
+    const t = Date.parse(s.newest || s.item.published);
+    const w = s.related.length ? coverage(s.item, s.related).weighted : 0;
+    return { s, n, block: timeBucket(s.newest || s.item.published), fresh: mark && t > mark ? 0 : 1, w, t };
+  });
+  const order = [];
+  for (const k of key) if (!order.includes(k.block)) order.push(k.block);
+  key.sort((a, b) => order.indexOf(a.block) - order.indexOf(b.block) || a.fresh - b.fresh || b.w - a.w || b.t - a.t || a.n - b.n);
+  return key.map((k) => k.s);
+}
+
+// 🔥 Biggest: the BIG_COUNT most widely covered stories of the last 24 hours, one row each. Over a day one
+// story is reported in several waves ("Congress overrides veto", "Trump's veto incurs steep cost"): waves that
+// share two of their main names join the biggest one, so each story gets one row.
+const BIG_COUNT = 15;
+function biggest(view) {
+  const weigh = (s) => coverage(s.item, s.related).weighted;
+  const cands = view.filter((s) => s.related.length).map((s) => ({ s, w: weigh(s) })).sort((a, b) => b.w - a.w).slice(0, BIG_COUNT * 5);
+  const chosen = [];
+  for (const c of cands) {
+    const keys = storyTerms(c.s.item, c.s.related).filter((u) => u.name).slice(0, 5).map((u) => u.key);
+    const into = chosen.find((o) => keys.filter((k) => o.keys.includes(k)).length >= 2);
+    if (into) { into.s = { ...into.s, related: [...into.s.related, c.s.item, ...c.s.related] }; continue; }
+    chosen.push({ s: { ...c.s }, keys });
+  }
+  return chosen.map((c) => ({ s: c.s, w: weigh(c.s) })).sort((a, b) => b.w - a.w).slice(0, BIG_COUNT).map((x) => x.s);
+}
+
 // How widely a story is covered: each outlet once, weighted by tier (as Top stories counts it).
 function coverage(item, related) {
   const weight = new Map();
@@ -988,13 +1053,51 @@ function marketTag(item) {
     esc(q.label) + " " + (up ? "▲" : "▼") + " " + pct + "</span>";
 }
 
+// How often each word is written with a capital inside today's headlines (not first word, not Title Case
+// headlines) versus in lower case: "City", "Bridge", "Stock" are mostly lower case, so they aren't names.
+let caseCache = { items: null, cap: new Map(), low: new Map() };
+function caseStats() {
+  if (caseCache.items === state.items) return caseCache;
+  const cap = new Map(), low = new Map();
+  for (const it of state.items) {
+    if (it.lang === "ar") continue;
+    const ws = cleanHeadline(it.title).match(WORD_RE) || [];
+    if (ws.length >= 4 && ws.filter(isCap).length / ws.length >= 0.7) continue; // Title Case: capitals mean nothing
+    ws.forEach((w, n) => { if (n === 0) return; const k = termKey(w); const m = isCap(w) ? cap : low; m.set(k, (m.get(k) || 0) + 1); });
+  }
+  return (caseCache = { items: state.items, cap, low });
+}
+const CHIP_SKIP = new Set(("south north east west central new united national global international world president minister government former state city breaking live update watch video opinion analysis exclusive " +
+  "house senate court police army party state states city county bridge stock stocks market markets teen teens man woman men women boy girl family officials federal capital airport hospital school university church border coast island ceo chief york angeles jersey orleans zealand hampshire carolina dakota").split(" "));
+// A two-word name is one when its first word is rarely used without the second ("Jacky Liang", "Kerch Bridge"),
+// not two names that happen to sit side by side ("Trump Epstein", "Italy Lampedusa"). "Mamdani-backed" isn't one.
+const nameLike = (u) => {
+  if (/-\p{Ll}/u.test(u.text)) return false;
+  if (u.words.length > 1) {
+    const idx = unitsIndex(), n = (idx.get(u.key) || []).length;
+    return (idx.get(u.words[0]) || []).length <= n * 2;
+  }
+  if (CHIP_SKIP.has(u.key)) return false;
+  const c = caseStats(), cap = c.cap.get(u.key) || 0, low = c.low.get(u.key) || 0;
+  return cap >= 2 && low <= cap * 0.25;
+};
+
 // Names in a story to filter by ("Adani", "Bank of Japan"): its two best-ranked names.
 function topicChips(item, related) {
   if (item.lang === "ar") return "";
-  // Names at least two of the story's outlets use, so one outlet's aside doesn't become a chip.
+  // Names at least two of the story's outlets use, so one outlet's aside doesn't become a chip. A word that's
+  // part of a two-word name they use gives way to it ("Jacky Liang", not "Jacky").
   const names = [];
-  for (const u of storyTerms(item, related)) {
-    if (!u.name || u.key.length <= 2 || u.srcs.size < 2) continue;
+  const ranked = storyTerms(item, related);
+  const pairs = ranked.filter((u) => u.name && u.words.length > 1 && u.srcs.size >= 2 && nameLike(u));
+  for (const u of ranked) {
+    if (!u.name || u.key.length <= 2 || u.srcs.size < 2 || !nameLike(u)) continue;
+    if (u.words.length === 1 && pairs.some((p) => p.words.includes(u.key))) {
+      const p = pairs.find((p) => p.words.includes(u.key));
+      if (!names.includes(p) && !names.some((n) => n.key.split(" ").some((w) => p.words.includes(w)))) names.push(p);
+      if (names.length >= 2) break;
+      continue;
+    }
     if (names.some((n) => n.key.split(" ").some((w) => u.key.split(" ").includes(w)))) continue; // "Elizabeth Holmes", not also "Elizabeth"
     names.push(u);
     if (names.length >= 2) break;
@@ -1058,7 +1161,7 @@ function compareHTML(item, related) {
   const countries = new Set([item, ...related].map((i) => OUTLET_COUNTRY.get(i.source)).filter(Boolean)).size;
   return '<div class="related"><div class="thread-h">How ' + outlets + " outlets" + (countries > 1 ? " in " + countries + " countries" : "") + " headlined it</div>" +
     [...front, ...back].map((r) =>
-      '<div class="r">' + srcHTML(r, "button") + ' <span class="ago" data-t="' + r.published + '">' + timeAgo(r.published) + '</span><a dir="auto" href="' + esc(r.url) + '" target="_blank" rel="noopener" data-id="' + r.id + '">' + mediaIcon(r) + esc(r.title) + "</a></div>").join("") + "</div>";
+      '<div class="r">' + srcHTML(r, "button") + ' <span class="ago" data-t="' + r.published + '">' + timeAgo(r.published) + '</span><a dir="auto" href="' + esc(r.url) + '" target="_blank" rel="noopener" data-id="' + r.id + '">' + esc(r.title) + " " + mediaIcon(r) + "</a></div>").join("") + "</div>";
 }
 
 // Fast-growing stories that aren't Breaking yet: 3+ reports, at least 3 in the last hour.
@@ -1142,14 +1245,14 @@ function rowHTML({ item, related }, idx) {
   let h = '<article class="' + cls.join(" ") + '" id="row-' + idx + '"' + (topic ? ' data-topic="' + topic + '"' : "") + ">";
   if (img) h += '<a class="thumb-link" href="' + esc(item.url) + '" target="_blank" rel="noopener" data-id="' + item.id + '" tabindex="-1" aria-hidden="true">' + imgHTML(img) + "</a>";
   // dir="auto": Arabic headlines read right to left. The summary shows on hover (tap ⋯ on a phone).
-  h += '<a class="title" dir="auto" href="' + esc(item.url) + '" target="_blank" rel="noopener" data-id="' + item.id + '"' + (item.summary ? ' title="' + esc(item.summary) + '"' : "") + ">" + (live ? liveTag + " " : "") + mediaIcon(item) + titleHTML(item, live) + "</a>";
+  h += '<a class="title" dir="auto" href="' + esc(item.url) + '" target="_blank" rel="noopener" data-id="' + item.id + '"' + (item.summary ? ' title="' + esc(item.summary) + '"' : "") + ">" + (live ? liveTag + " " : "") + titleHTML(item, live) + "</a>";
   // Big stories get a line of what happened, from the first report that has one.
   // Summaries with leftover markup ('" data-large-file="https://…') are skipped.
   const goodSum = (i) => i.summary && !/="|https?:\/\/|\[getty\]/i.test(i.summary);
   const lede = size && !open ? (goodSum(item) ? item : related.find(goodSum)) : null;
   if (lede) h += '<div class="lede" dir="auto">' + esc(lede.summary) + "</div>";
   const thread = open || size ? threadFor(item, related) : [];
-  h += '<div class="meta">' + (breaking ? '<span class="brk-tag">Breaking</span>' : developing(item, related) ? '<span class="dev-tag" title="3 or more reports in the last hour">Developing</span>' : "") + srcHTML(item, "button");
+  h += '<div class="meta">' + (breaking ? '<span class="brk-tag">Breaking</span>' : developing(item, related) ? '<span class="dev-tag" title="3 or more reports in the last hour">Developing</span>' : "") + srcHTML(item, "button") + mediaIcon(item);
   if (state.cat === "near") h += '<span class="age" data-t="' + item.published + '" title="' + esc(fullTime(item.published)) + '">' + timeAgo(item.published) + "</span>";
   h += placeTag(item, related);
   if (related.length || item.summary || thread.length) {
@@ -1177,7 +1280,7 @@ function compactRowHTML(item, related, idx, cls, breaking, open, topic, live) {
   h += '<span class="c-time" title="' + esc(fullTime(item.published)) + " (" + timeAgo(item.published) + ' ago)">' + hhmm(item.published) + "</span>";
   h += '<span class="c-src">' + srcHTML(item, "button") + "</span>";
   h += '<a class="title" dir="auto" href="' + esc(item.url) + '" target="_blank" rel="noopener" data-id="' + item.id + '" title="' + esc(item.title) + '">' +
-    (breaking ? '<span class="brk-tag">Breaking</span> ' : "") + (live ? liveTag + " " : "") + mediaIcon(item) + titleHTML(item, live) + "</a>";
+    (breaking ? '<span class="brk-tag">Breaking</span> ' : "") + (live ? liveTag + " " : "") + titleHTML(item, live) + " " + mediaIcon(item) + "</a>";
   { // always there: details hold 👍/👎 too
     const label = related.length ? "+" + related.length : open ? "−" : "…";
     const tip = related.length ? related.length + " more report" + (related.length > 1 ? "s" : "") : "Details, 👍 / 👎";
@@ -1409,11 +1512,34 @@ function renderStaged(n) {
 }
 
 function renderCats() {
-  $("cats").innerHTML = CATS.map(([k, label]) => '<button data-cat="' + k + '" aria-pressed="' + (state.cat === k) + '">' + label + '<span class="n"></span></button>').join("");
+  const cats = $("cats");
+  cats.innerHTML = CATS.map(([k, label]) => '<button data-cat="' + k + '" aria-pressed="' + (state.cat === k) + '">' + label + '<span class="n"></span></button>').join("");
+  // On narrow screens the tab row scrolls: its right edge fades until you reach the end.
+  if (!cats.dataset.fade) { cats.dataset.fade = "1"; cats.addEventListener("scroll", fadeCats, { passive: true }); window.addEventListener("resize", fadeCats); }
+  const on = cats.querySelector('[aria-pressed="true"]');
+  if (on && cats.scrollWidth > cats.clientWidth) on.scrollIntoView({ block: "nearest", inline: "nearest" });
+  fadeCats();
   renderCatCounts();
   const note = $("srcfilter");
   note.hidden = !state.source;
   note.innerHTML = state.source ? "Showing only <b>" + esc(state.source) + '</b><button class="chip" id="clear-src">✕ Show all sources</button>' : "";
+}
+
+// Top's count is its stories, worked out like Top itself (whichever tab is open), once per feed / setting change.
+let topCountCache = { items: null, key: "", n: 0 };
+function topCount() {
+  if (!state.cluster) return 0;
+  const key = state.hours + "|" + state.lang + "|" + JSON.stringify(state.ratings) + "|" + [...state.breakingIds].length;
+  if (topCountCache.items === state.items && topCountCache.key === key) return topCountCache.n;
+  const since = Date.now() - state.hours * 3600e3;
+  const list = state.items.filter((i) => Date.parse(i.published) >= since && !hiddenSource(i.source) && langOk(i) && i.category !== "local" && !feature(i));
+  topCountCache = { items: state.items, key, n: clusterItems(list).filter(keepInTop).length };
+  return topCountCache.n;
+}
+
+function fadeCats() {
+  const c = $("cats");
+  c.classList.toggle("more-right", c.scrollLeft + c.clientWidth < c.scrollWidth - 4);
 }
 
 function renderCatCounts() {
@@ -1429,7 +1555,7 @@ function renderCatCounts() {
   }
   document.querySelectorAll("#cats button").forEach((b) => {
     const k = b.dataset.cat;
-    b.querySelector(".n").textContent = k === "all" || (k === "near" && !state.country) ? "" : counts[k] || 0;
+    b.querySelector(".n").textContent = k === "all" || k === "big" || (k === "near" && !state.country) ? "" : k === "top" ? topCount() || "" : counts[k] || 0;
   });
 }
 
@@ -1489,6 +1615,7 @@ function helpHTML() {
     "<p>Each headline shows its source and how many reports it has. Hover over it (or tap <b>⋯</b> on a phone) for the exact time, 👍 / 👎 and search links. Layout, time range, alerts, Trends and Sources are under <b>⚙ View</b>.</p>" +
     "<p><b>👍</b> a source to make its reports lead their stories; <b>👎</b> one to hide it. Ratings stay in this browser only (no account). Manage them under Sources.</p>" +
     "<p><b>Reading the list:</b> bigger headlines are covered by more outlets, and the biggest get a picture and a line of what happened. The coloured strip on the left is the topic: <span class=\"tk\" data-topic=\"conflict\">conflict</span> <span class=\"tk\" data-topic=\"politics\">politics</span> <span class=\"tk\" data-topic=\"biz\">business</span> <span class=\"tk\" data-topic=\"tech\">tech</span> <span class=\"tk\" data-topic=\"science\">science &amp; health</span> <span class=\"tk\" data-topic=\"disaster\">disasters</span> <span class=\"tk\" data-topic=\"sport\">sport</span> <span class=\"tk\" data-topic=\"culture\">culture</span>. The flags next to <b>+N reports</b> show where the covering outlets are based; a 📍 flag and name show where the story happens. <b>Developing</b> means 3 or more reports in the last hour. <b>Rising</b> names are used far more in the last hour than before. Business headlines show the day's move of the market they mention. Sport and celebrity news is under <b>⚽ Sports &amp; culture</b>, and only stays in Top when 6 or more outlets cover it.</p>" +
+    "<p><b>Top</b> has stories two or more outlets report (or outlets in three countries, from any section), plus single reports an agency or major outlet marks breaking or exclusive; within each hour block the most widely covered come first. Features, columns, quizzes and newsletters stay in All. <b>🔥 Biggest</b> is the 15 most widely covered stories of the last 24 hours. <b>▶ video</b> means the report is a video.</p>" +
     "<p>Markers next to a source: <b>WIRE</b> a news agency; a name in <i>grey italics</i> is a lesser-known outlet found through Google News (counts less towards Top stories and Breaking); <b>TG</b> / <b>BSKY</b> social posts, unverified (shown in OSINT; elsewhere hover over the name); 🔒 usually needs a subscription. Click a source's name to show only that source.</p>" +
     "<p>Under <b>⚙ View</b>: headlines in English, العربية or both; text size; and <b>📲 Install app</b> to add the site to your home screen. <b>🔔 Alerts</b> notify you while the page is open. For alerts with the page closed, on any phone or computer (iPhone included), use <b>📣 Phone alerts</b>: install the free <a href=\"https://ntfy.sh\" target=\"_blank\" rel=\"noopener\">ntfy</a> app and subscribe to <b>news-sala-company-breaking</b>, or open that page in a browser and allow notifications. No account needed; each breaking story is sent once.</p>" +
     "<p><b>↺ Reset</b> clears the search and filters, closes everything and goes back to the default view. Your location, ratings, theme, alerts and sound stay as they are.</p></div></div>";
