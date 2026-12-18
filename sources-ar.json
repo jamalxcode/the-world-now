@@ -27,6 +27,15 @@
     { "name": "يورونيوز", "category": "world", "url": "https://arabic.euronews.com/rss" },
     { "name": "العربي الجديد", "category": "mideast", "url": "https://www.alaraby.co.uk/rss" },
     { "name": "الإمارات اليوم", "category": "mideast", "country": "AE", "url": "https://www.emaratalyoum.com/1.533091?ot=ot.AjaxPageLayout" },
-    { "name": "RT Arabic", "category": "world", "url": "https://arabic.rt.com/rss/" }
+    { "name": "RT Arabic", "category": "world", "url": "https://arabic.rt.com/rss/" },
+    { "name": "الشرق", "category": "mideast", "url": "https://asharq.com/snapchat/rss.xml" },
+    { "name": "الشرق للأعمال", "category": "mideast", "url": "https://asharqbusiness.com/rss.xml" },
+    { "name": "السومرية", "category": "mideast", "url": "https://www.alsumaria.tv/Rss/iraq-latest-news/ar" },
+    { "name": "المدى", "category": "mideast", "url": "https://almadapaper.net/feed/" },
+    { "name": "القدس", "category": "mideast", "url": "https://alquds.com/ar/rss" },
+    { "name": "الرؤية", "category": "mideast", "url": "https://alroya.om/rss" },
+    { "name": "مرآة البحرين", "category": "mideast", "url": "https://bahrainmirror.com/rss.xml" },
+    { "name": "هسبريس", "category": "mideast", "url": "https://www.hespress.com/feed" },
+    { "name": "نواة", "category": "mideast", "url": "https://nawaat.org/feed/" }
   ]
 }
