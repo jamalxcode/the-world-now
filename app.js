@@ -478,8 +478,11 @@ const OUTLET_COUNTRY = new Map(Object.entries({
 const flagOf = (cc) => String.fromCodePoint(...[...cc].map((ch) => 0x1f1a5 + ch.charCodeAt(0)));
 
 let configured = new Set(); // names of the sources in our own feeds, set when data loads
+// Link-sharing sites: what people share (product pages, blog posts, papers), not news reports.
+const COMMUNITY = new Set(["Hacker News"]);
 function tier(item) {
   if (item.social) return "social";
+  if (COMMUNITY.has(item.source)) return "other";
   if (WIRES.has(item.source)) return "wire";
   if (configured.has(item.source) || knownOutlets.has(item.source)) return "est";
   return "other";

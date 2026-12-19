@@ -29,6 +29,8 @@
     "The Moscow Times": "Moscow Times", "KUNA - Kuwait News Agency": "KUNA", "Kuwait News Agency": "KUNA", "Arab Times Kuwait News": "Arab Times",
     "ABC (Australia)": "ABC Australia", "PBS": "PBS NewsHour", "Al Arabiya English": "Al Arabiya"
   },
+  "_min_words_note": "Outlets whose shorter headlines are topic pages, not articles (the Guardian through Google News lists pages like \"The far right\").",
+  "outlet_min_words": { "The Guardian": 5 },
   "sources": [
     { "name": "Google News", "category": "top", "aggregator": true, "url": "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en" },
     { "name": "Reuters", "category": "top", "type": "bluesky", "handle": "reuters.com" },
@@ -138,7 +140,7 @@
     { "name": "BBC Tech", "category": "tech", "url": "https://feeds.bbci.co.uk/news/technology/rss.xml" },
     { "name": "Google News · Guardian Tech", "category": "tech", "aggregator": true, "every_minutes": 15, "url": "https://news.google.com/rss/search?q=site:theguardian.com/technology+when:1d&hl=en-GB&gl=GB&ceid=GB:en" },
     { "name": "NYT Tech", "category": "tech", "url": "https://rss.nytimes.com/services/xml/rss/nyt/Technology.xml" },
-    { "name": "Hacker News", "category": "tech", "url": "https://hnrss.org/frontpage" },
+    { "name": "Hacker News", "category": "tech", "url": "https://hnrss.org/frontpage?points=300" },
     { "name": "BleepingComputer", "category": "tech", "url": "https://www.bleepingcomputer.com/feed/" },
     { "name": "The Record", "category": "tech", "url": "https://therecord.media/feed" },
     { "name": "CISA Advisories", "category": "tech", "url": "https://www.cisa.gov/cybersecurity-advisories/all.xml" },

@@ -66,7 +66,10 @@ type Config struct {
 	// OutletAliases: other names an outlet goes by ("The New York Times", "AP News"), mapped to the one used
 	// here, so it counts once for Breaking and Top, and 👍 / 👎 and the source filter catch all of it.
 	OutletAliases map[string]string `json:"outlet_aliases"`
-	Sources       []Source          `json:"sources"`
+	// OutletMinWords: outlets whose shorter "headlines" are topic pages, not articles ("The far right" from the
+	// Guardian through Google News).
+	OutletMinWords map[string]int `json:"outlet_min_words"`
+	Sources        []Source       `json:"sources"`
 }
 
 // Set once in main from the config; used while fetching and carrying forward.
@@ -74,7 +77,11 @@ var (
 	blockedOutlets = map[string]bool{}
 	minTitleWords  int
 	outletAliases  = map[string]string{}
+	outletMinWords = map[string]int{}
 )
+
+// Topic pages that Google News lists as if they were articles: "Gaza + Palestine", "Russia + Russia".
+var tagPageRE = regexp.MustCompile(`^[^|:?!.]{1,40}( \+ [^|:?!.]{1,40})+$`)
 
 // canonOutlet gives an outlet's one name (outlet_aliases in sources.json).
 func canonOutlet(name string) string {
@@ -102,7 +109,9 @@ func paidPost(source, title string, cats []string) bool {
 }
 
 func junk(source, title string) bool {
-	return blockedOutlets[strings.ToLower(strings.TrimSpace(source))] || (minTitleWords > 0 && len(strings.Fields(title)) < minTitleWords)
+	words := len(strings.Fields(title))
+	return blockedOutlets[strings.ToLower(strings.TrimSpace(source))] || (minTitleWords > 0 && words < minTitleWords) ||
+		words < outletMinWords[source] || tagPageRE.MatchString(title)
 }
 
 type Item struct {
@@ -208,6 +217,9 @@ func main() {
 	minTitleWords = cfg.MinTitleWords
 	for k, v := range cfg.OutletAliases {
 		outletAliases[k] = v
+	}
+	for k, v := range cfg.OutletMinWords {
+		outletMinWords[k] = v
 	}
 	for _, src := range cfg.Sources {
 		if src.Strict {
